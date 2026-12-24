@@ -1,4 +1,6 @@
-// Turns one line of Markdown into the small HTML subset Text.StyledText draws.
+// Turns one line of Markdown into the small HTML subset Text.StyledText draws,
+// plus shaded spans for inline code, which take Text.RichText.
+// `colors` holds the accent and the shade behind code.
 // Everything from the note is escaped, and images are shown as their label, so
 // a note can't add markup of its own or load anything.
 
@@ -40,7 +42,7 @@ function linkAt(line, column) {
   return ""
 }
 
-function inline(text, accent) {
+function inline(text, colors) {
   let html = ""
   let before = ""
   let match
@@ -71,21 +73,23 @@ function inline(text, accent) {
     }
     before = all[all.length - 1]
     if (escaped) html += escapeHtml(escaped)
-    else if (code) html += colored(escapeHtml(code), accent)
-    else if (bare) html += anchor(bare, escapeHtml(bare))
+    else if (code)
+      html += shaded("&nbsp;" + escapeHtml(code) + "&nbsp;", colors.shade)
+    else if (bare) html += anchor(bare, escapeHtml(bare), colors)
     else if (link && isFollowable(url))
       // A link can't hold another, so an address as the label stays plain.
       html += anchor(
         url,
-        link.includes("://") ? escapeHtml(link) : inline(link, accent),
+        link.includes("://") ? escapeHtml(link) : inline(link, colors),
+        colors,
       )
     else if (link)
-      html += colored("<u>" + inline(link, accent) + "</u>", accent)
-    else if (wiki) html += colored("<u>" + escapeHtml(wiki) + "</u>", accent)
+      html += colored("<u>" + inline(link, colors) + "</u>", colors)
+    else if (wiki) html += colored("<u>" + escapeHtml(wiki) + "</u>", colors)
     else if (bold || bold2)
-      html += "<b>" + inline(bold || bold2, accent) + "</b>"
-    else if (strike) html += "<s>" + inline(strike, accent) + "</s>"
-    else html += "<i>" + inline(italic || italic2, accent) + "</i>"
+      html += "<b>" + inline(bold || bold2, colors) + "</b>"
+    else if (strike) html += "<s>" + inline(strike, colors) + "</s>"
+    else html += "<i>" + inline(italic || italic2, colors) + "</i>"
     text = text.slice(match.index + all.length)
   }
   return html + escapeHtml(text)
@@ -93,34 +97,41 @@ function inline(text, accent) {
 
 // Text.linkAt() gives the address back as it's written here, so it's encoded to
 // keep it out of the way of the markup.
-function anchor(url, html) {
-  return '<a href="' + encodeURIComponent(url) + '">' + html + "</a>"
+function anchor(url, html, colors) {
+  const address = encodeURIComponent(url)
+  return '<a href="' + address + '">' + colored(html, colors) + "</a>"
 }
 
-function colored(html, color) {
-  return '<font color="' + color + '">' + html + "</font>"
+// The spaces around the code take the place of its backticks, so the text after
+// it stays where it is in the source.
+function shaded(html, shade) {
+  return '<span style="background-color: ' + shade + '">' + html + "</span>"
 }
 
-function renderLine(line, accent) {
+function colored(html, colors) {
+  return '<font color="' + colors.accent + '">' + html + "</font>"
+}
+
+function renderLine(line, colors) {
   let match
   if (/^ {0,3}([-*_])( *\1){2,} *$/.test(line)) return "─".repeat(24)
   if ((match = /^ {0,3}(#{1,6})\s+(.*?)(\s+#+)?\s*$/.exec(line))) {
     // Font size 3 is the normal one, 4 is 1.2 times it and 5 is 1.5 times.
     const size = Math.max(3, 6 - match[1].length)
-    const title = "<b>" + inline(match[2], accent) + "</b>"
-    return '<font size="' + size + '">' + colored(title, accent) + "</font>"
+    const title = "<b>" + inline(match[2], colors) + "</b>"
+    return '<font size="' + size + '">' + colored(title, colors) + "</font>"
   }
 
   let prefix = ""
   let rest = line
   if ((match = /^\s*>\s?/.exec(rest))) {
-    prefix = colored("▎", accent)
+    prefix = colored("▎", colors)
     rest = rest.slice(match[0].length)
   }
   if ((match = /^(\s*)[-*+]\s+\[([ xX])\]\s+/.exec(rest))) {
     const done = match[2] !== " "
-    const box = colored(done ? "\u{F0135}" : "\u{F0131}", accent)
-    const body = inline(rest.slice(match[0].length), accent)
+    const box = colored(done ? "\u{F0135}" : "\u{F0131}", colors)
+    const body = inline(rest.slice(match[0].length), colors)
     return (
       prefix +
       indent(match[1]) +
@@ -130,12 +141,12 @@ function renderLine(line, accent) {
     )
   }
   if ((match = /^(\s*)[-*+]\s+/.exec(rest))) {
-    prefix += indent(match[1]) + colored("•", accent) + " "
+    prefix += indent(match[1]) + colored("•", colors) + " "
     rest = rest.slice(match[0].length)
   }
   // A leading space would be dropped, so keep it as a fixed one.
   const lead = /^\s*/.exec(rest)[0]
-  return prefix + indent(lead) + inline(rest.slice(lead.length), accent)
+  return prefix + indent(lead) + inline(rest.slice(lead.length), colors)
 }
 
 // Where a task line's box is: the index of the mark between its brackets, and
@@ -159,7 +170,7 @@ function indent(space) {
 // The previews from the last render, so a key press only renders the line it
 // changed.
 let rendered = new Map()
-let renderedAccent = ""
+let renderedColors = ""
 
 const fencePattern = /^( {0,3})(`{3,}|~{3,})\s*([^`]*)$/
 
@@ -172,10 +183,11 @@ function closesFence(line, fence) {
 // fences around a block are its empty edges, the first naming its language.
 // A fence that is never closed is plain text, so starting one doesn't turn the
 // rest of the note into code.
-function render(lines, accent) {
-  const known = accent === renderedAccent ? rendered : new Map()
+function render(lines, colors) {
+  const key = colors.accent + colors.shade
+  const known = key === renderedColors ? rendered : new Map()
   rendered = new Map()
-  renderedAccent = accent
+  renderedColors = key
   const previews = []
   // Fences already found to have no end below, not to search for again.
   const unclosed = new Set()
@@ -194,7 +206,7 @@ function render(lines, accent) {
       }
       unclosed.add(mark[2])
     }
-    const html = known.get(line) ?? renderLine(line, accent)
+    const html = known.get(line) ?? renderLine(line, colors)
     rendered.set(line, html)
     previews.push({ html: html, code: false })
   }

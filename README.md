@@ -22,7 +22,7 @@ Pressing Enter after ` ``` ` adds the closing one.
 | `Ctrl+N`                        | New note                                               |
 | `Ctrl+Alt+Up` `Ctrl+Alt+Down`   | Previous / next note                                   |
 | `Ctrl+D`                        | Move the note to the trash                             |
-| `Esc`                           | Close                                                  |
+| `Esc`                           | Clear the selection, or close                          |
 | `Alt+Up` `Alt+Down`             | Move line up / down                                    |
 | `Shift+Alt+Up` `Shift+Alt+Down` | Copy line up / down                                    |
 | `Ctrl+Shift+K`                  | Delete line                                            |

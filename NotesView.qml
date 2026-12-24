@@ -301,7 +301,8 @@ Item {
       Keys.onPressed: function(event) {
         var mods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier | Qt.MetaModifier)
         event.accepted = true
-        if (event.key === Qt.Key_Escape) root.closeRequested()
+        if (event.key === Qt.Key_Escape && noteText.selectedText) noteText.deselect()
+        else if (event.key === Qt.Key_Escape) root.closeRequested()
         else if (mods === Qt.ControlModifier && event.key === Qt.Key_N) root.newNote()
         else if (mods === Qt.ControlModifier && event.key === Qt.Key_D) root.trash()
         else if (mods === (Qt.ControlModifier | Qt.AltModifier) && event.key === Qt.Key_Up) root.step(-1)

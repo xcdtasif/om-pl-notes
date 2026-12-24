@@ -42,7 +42,11 @@ TextArea {
 
   required property Flickable flickable
   readonly property var lines: text.split("\n")
-  readonly property var previews: Markdown.render(lines, String(Commons.Color.accent))
+  readonly property var previews: Markdown.render(lines, {
+    accent: String(Commons.Color.accent),
+    shade: String(Qt.tint(Qt.alpha(Commons.Color.popups.background, 1), shade))
+  })
+  readonly property color shade: Qt.alpha(Commons.Color.popups.text, 0.1)
   readonly property int firstSourceLine: lineCountOf(text.slice(0, selectionStart)) - 1
   readonly property int lastSourceLine: lineCountOf(text.slice(0, selectionEnd)) - 1
   readonly property real gutter: metrics.advanceWidth("0") * Math.max(2, String(lines.length).length)
@@ -109,10 +113,10 @@ TextArea {
 
   component PreviewText: Text {
     width: root.textWidth
-    textFormat: Text.StyledText
+    // Only rich text can shade inline code, and it costs more to lay out.
+    textFormat: text.indexOf("<span") >= 0 ? Text.RichText : Text.StyledText
     wrapMode: Text.Wrap
     color: root.color
-    linkColor: Commons.Color.accent
     font: root.font
   }
 
@@ -230,7 +234,7 @@ TextArea {
         x: root.leftPadding - Style.space(4)
         width: root.textWidth + Style.space(8)
         height: row.height
-        color: Qt.alpha(Commons.Color.popups.text, 0.08)
+        color: root.shade
       }
 
       // The language of a code block, in the corner so it doesn't read as code.
