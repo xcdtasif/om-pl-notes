@@ -1,0 +1,11 @@
+{
+  "tooltip": "Notes",
+  "new": "New note",
+  "placeholder": "Write a note…",
+  "empty": "Empty note",
+  "trash": "Move to trash",
+  "error.read": "Couldn't open that note",
+  "error.save": "Couldn't save this note",
+  "error.trash": "Couldn't move the note to the trash",
+  "error.list": "Couldn't list the notes folder"
+}

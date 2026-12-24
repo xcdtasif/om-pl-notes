@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "xcdtasif.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "author": "xcdtasif",
+  "description": "Write notes from the bar, saved as Markdown files",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Notes",
+    "description": "Write notes from the bar, saved as Markdown files",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
