@@ -89,8 +89,9 @@ Item {
 
   // Take in a change made to the open note by another program or by the
   // panel on another monitor, unless there is typing here still to save.
+  // Returns whether there was one.
   function sync() {
-    if (!current || dirty) return
+    if (!current || dirty) return false
     file.reload()
     var text = file.text()
     if (!file.readable) {
@@ -99,7 +100,10 @@ Item {
       const position = noteText.cursorPosition
       showText(text)
       noteText.cursorPosition = Math.min(position, noteText.length)
+    } else {
+      return false
     }
+    return true
   }
 
   // False when the text could not be written; it then stays in the editor.
@@ -157,10 +161,8 @@ Item {
     watchChanges: true
     printErrors: false
     onSaveFailed: failed = true
-    onFileChanged: {
-      root.sync()
-      root.refresh()
-    }
+    // Also called for the panel's own writes, which save() lists already.
+    onFileChanged: if (root.sync()) root.refresh()
   }
 
   // Counts from the first unsaved change, so nonstop typing is saved too.
