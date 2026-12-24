@@ -318,7 +318,7 @@ Item {
     height: trashButton.height
 
     Text {
-      anchors { left: parent.left; right: trashButton.left; verticalCenter: parent.verticalCenter; leftMargin: Style.space(4) }
+      anchors { left: parent.left; right: trashButton.left; verticalCenter: parent.verticalCenter }
       textFormat: Text.PlainText
       text: root.error ? root.strings.t(root.error)
         : root.currentNote ? new Date(root.currentNote.time).toLocaleString(Qt.locale(Commons.I18n.formatLocale), "hh-mm :: dd-MM-yy") : ""
@@ -326,12 +326,23 @@ Item {
       color: root.error ? Commons.Color.urgent : Commons.Color.popups.text
       opacity: root.error ? 1 : 0.6
       font.family: Style.font.family
-      font.pixelSize: Style.font.body
+      font.pixelSize: Style.font.caption
+    }
+
+    TextMetrics {
+      id: trashIcon
+      text: trashButton.iconText
+      font.family: trashButton.fontFamily
+      font.pixelSize: trashButton.fontSize
     }
 
     PanelActionButton {
       id: trashButton
-      anchors { right: parent.right; verticalCenter: parent.verticalCenter }
+      // The icon, not the button around it, ends where the note's text does.
+      readonly property real iconRight: Math.round((width - trashIcon.advanceWidth) / 2) + trashIcon.tightBoundingRect.right
+      x: Math.round(noteText.leftPadding + noteText.shadeWidth - iconRight)
+      color: "transparent"
+      anchors.verticalCenter: parent.verticalCenter
       iconText: "󰩺"
       tooltipText: root.strings.t("trash") + " (Ctrl+D)"
       hoverColor: Commons.Color.urgent

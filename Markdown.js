@@ -122,26 +122,16 @@ function renderLine(line, colors) {
     return '<font size="' + size + '">' + colored(title, colors) + "</font>"
   }
 
-  let prefix = ""
-  let rest = line
-  if ((match = /^\s*>\s?/.exec(rest))) {
-    prefix = colored("▎", colors)
-    rest = rest.slice(match[0].length)
-  }
-  if ((match = /^(\s*)[-*+]\s+\[([ xX])\]\s+/.exec(rest))) {
+  if ((match = /^(\s*)[-*+]\s+\[([ xX])\]\s+/.exec(line))) {
     const done = match[2] !== " "
     const box = colored(done ? "\u{F0135}" : "\u{F0131}", colors)
-    const body = inline(rest.slice(match[0].length), colors)
-    return (
-      prefix +
-      indent(match[1]) +
-      box +
-      " " +
-      (done ? "<s>" + body + "</s>" : body)
-    )
+    const body = inline(line.slice(match[0].length), colors)
+    return indent(match[1]) + box + " " + (done ? "<s>" + body + "</s>" : body)
   }
+  let prefix = ""
+  let rest = line
   if ((match = /^(\s*)[-*+]\s+/.exec(rest))) {
-    prefix += indent(match[1]) + colored("•", colors) + " "
+    prefix = indent(match[1]) + colored("•", colors) + " "
     rest = rest.slice(match[0].length)
   }
   // A leading space would be dropped, so keep it as a fixed one.
@@ -149,13 +139,22 @@ function renderLine(line, colors) {
   return prefix + indent(lead) + inline(rest.slice(lead.length), colors)
 }
 
+// The marks a quoted line starts with, one ">" for each quote it's inside.
+function quoteMarks(line) {
+  const match = /^(?:\s*>)+\s?/.exec(line)
+  return match ? match[0] : ""
+}
+
 // Where a task line's box is: the index of the mark between its brackets, and
-// the column its preview draws the box in. Null for any other line.
+// the column of the preview's text the box is in. Null for any other line.
 function taskBox(line) {
-  const match = /^(\s*>\s?)?(\s*)[-*+]\s+\[[ xX]\]\s+/.exec(line)
+  const start = quoteMarks(line).length
+  const match = /^(\s*)[-*+]\s+\[[ xX]\]\s+/.exec(line.slice(start))
   if (!match) return null
-  const column = (match[1] ? 1 : 0) + match[2].replace(/\t/g, "  ").length
-  return { mark: match[0].lastIndexOf("]") - 1, column: column }
+  return {
+    mark: start + match[0].lastIndexOf("]") - 1,
+    column: match[1].replace(/\t/g, "  ").length,
+  }
 }
 
 function sourceLine(line) {
@@ -179,7 +178,8 @@ function closesFence(line, fence) {
   return !!mark && mark[2].startsWith(fence) && !mark[3].trim()
 }
 
-// One preview per line: its HTML, and whether it's part of a code block. The
+// One preview per line: its HTML, how many quotes it's inside, for the bars
+// drawn beside it, and whether it's part of a code block. The
 // fences around a block are its empty edges, the first naming its language.
 // A fence that is never closed is plain text, so starting one doesn't turn the
 // rest of the note into code.
@@ -198,17 +198,27 @@ function render(lines, colors) {
       let end = i + 1
       while (end < lines.length && !closesFence(lines[end], mark[2])) end++
       if (end < lines.length) {
-        previews.push({ html: "", code: true, language: mark[3].trim() })
+        previews.push({
+          html: "",
+          quote: 0,
+          code: true,
+          language: mark[3].trim(),
+        })
         while (++i < end)
-          previews.push({ html: sourceLine(lines[i]), code: true })
-        previews.push({ html: "", code: true })
+          previews.push({ html: sourceLine(lines[i]), quote: 0, code: true })
+        previews.push({ html: "", quote: 0, code: true })
         continue
       }
       unclosed.add(mark[2])
     }
-    const html = known.get(line) ?? renderLine(line, colors)
-    rendered.set(line, html)
-    previews.push({ html: html, code: false })
+    let preview = known.get(line)
+    if (!preview) {
+      const marks = quoteMarks(line)
+      const html = renderLine(line.slice(marks.length), colors)
+      preview = { html: html, quote: marks.split(">").length - 1, code: false }
+    }
+    rendered.set(line, preview)
+    previews.push(preview)
   }
   return previews
 }

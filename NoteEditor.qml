@@ -30,6 +30,7 @@ TextArea {
   signal linkFollowed(string url)
 
   FontMetrics { id: metrics; font: root.font }
+  FontMetrics { id: captionMetrics; font.family: Style.font.family; font.pixelSize: Style.font.caption }
 
   // --- layout --------------------------------------------------------------
   //
@@ -49,7 +50,7 @@ TextArea {
   readonly property color shade: Qt.alpha(Commons.Color.popups.text, 0.1)
   readonly property int firstSourceLine: lineCountOf(text.slice(0, selectionStart)) - 1
   readonly property int lastSourceLine: lineCountOf(text.slice(0, selectionEnd)) - 1
-  readonly property real gutter: metrics.advanceWidth("0") * Math.max(2, String(lines.length).length)
+  readonly property real gutter: metrics.advanceWidth("0") * String(lines.length).length
   readonly property real textWidth: width - leftPadding - rightPadding
 
   // Both lists end with the bottom of the last line.
@@ -85,7 +86,7 @@ TextArea {
       tops.push(top)
       const native = (nativeTops[line + 1] - nativeTops[line]) || 0
       const source = line >= firstSourceLine && line <= lastSourceLine
-      top += source ? native : previewHeight(previews[line] ? previews[line].html : "", native)
+      top += source ? native : previewHeight(previews[line], native)
     }
     tops.push(top)
     seenTops = tops
@@ -94,25 +95,50 @@ TextArea {
   property var knownHeights: new Map()
   property string knownFor: ""
 
-  function previewHeight(html, native) {
+  function previewHeight(preview, native) {
+    if (!preview || !preview.html) return native
     // A plain line on a single row is as tall as its source.
-    if (html.indexOf("<") < 0 && native < metrics.height * 1.5) return native
+    if (!preview.quote && !preview.code && preview.html.indexOf("<") < 0 && native < metrics.height * 1.5) return native
     var measuredFor = textWidth + " " + font
     if (knownFor !== measuredFor || knownHeights.size > 5000) {
       knownHeights = new Map()
       knownFor = measuredFor
     }
-    var height = knownHeights.get(html)
+    var key = (preview.code ? "code" : preview.quote) + preview.html
+    var height = knownHeights.get(key)
     if (height === undefined) {
-      ruler.text = html
+      ruler.preview = preview
+      ruler.text = preview.html
       height = ruler.contentHeight
-      knownHeights.set(html, height)
+      knownHeights.set(key, height)
     }
     return height
   }
 
+  readonly property real cell: metrics.advanceWidth("0")
+  // Up to the last whole character that fits, where a full row of text ends.
+  readonly property real shadeWidth: Math.floor(textWidth / cell) * cell
+
+  // The baseline that puts a code block's language halfway between the top of
+  // the shade and the tall letters of the first line of code.
+  readonly property real languageBaseline: {
+    var codeTop = metrics.height + metrics.ascent + metrics.tightBoundingRect("l").y
+    return Math.round((codeTop + captionMetrics.tightBoundingRect("l").height) / 2)
+  }
+
+  // How far a line's preview starts from the left edge: code sits a character
+  // inside its shade, and a quote right after the character its last bar takes.
+  // Bars are two characters apart.
+  function insetOf(preview) {
+    if (preview.code) return cell
+    return preview.quote ? (preview.quote * 2 - 1) * cell : 0
+  }
+
   component PreviewText: Text {
-    width: root.textWidth
+    property var preview: ({ quote: 0, code: false })
+    readonly property real inset: root.insetOf(preview)
+    x: root.leftPadding + inset
+    width: root.textWidth - inset - (preview.code ? root.cell : 0)
     // Only rich text can shade inline code, and it costs more to lay out.
     textFormat: text.indexOf("<span") >= 0 ? Text.RichText : Text.StyledText
     wrapMode: Text.Wrap
@@ -139,6 +165,12 @@ TextArea {
   function positionSeenAt(x, height) {
     var line = lineAt(height)
     var top = nativeTops[line], bottom = nativeTops[line + 1]
+    if (previews[line] && (line < firstSourceLine || line > lastSourceLine)) {
+      // The source starts at the left edge, a quote's with its marks.
+      x -= insetOf(previews[line])
+      if (previews[line].quote && height < seenTops[line] + metrics.height)
+        x += Markdown.quoteMarks(lines[line]).length * cell
+    }
     return positionAt(x, Math.max(top, Math.min(top + height - seenTops[line], bottom - 1)))
   }
 
@@ -150,8 +182,7 @@ TextArea {
     if (!/[\u{F0131}\u{F0135}]/u.test(previews[line] ? previews[line].html : "")) return -1
     var box = Markdown.taskBox(lines[line])
     if (!box || height > seenTops[line] + metrics.height) return -1
-    var cell = metrics.advanceWidth("0")
-    var left = leftPadding + box.column * cell
+    var left = leftPadding + insetOf(previews[line]) + box.column * cell
     if (x < left - cell / 2 || x > left + cell * 2) return -1
     return lines.slice(0, line).join("\n").length + (line > 0 ? 1 : 0) + box.mark
   }
@@ -162,7 +193,7 @@ TextArea {
     if (height >= seenHeight) return ""
     if (line < firstSourceLine || line > lastSourceLine) {
       const row = rows.itemAt(line % rows.count)
-      return row && row.line === line ? decodeURIComponent(row.previewText.linkAt(x - leftPadding, height - seenTops[line])) : ""
+      return row && row.line === line ? decodeURIComponent(row.previewText.linkAt(x - row.previewText.x, height - seenTops[line])) : ""
     }
     var position = positionSeenAt(x, height)
     return Markdown.linkAt(lines[line], position - lineStart(position))
@@ -198,7 +229,7 @@ TextArea {
       required property int index
       readonly property int line: rows.firstLine + (((index - rows.firstLine) % rows.count) + rows.count) % rows.count
       readonly property real seenTop: root.seenTops[line] || 0
-      readonly property var preview: root.previews[line] || { html: "", code: false }
+      readonly property var preview: root.previews[line] || { html: "", quote: 0, code: false }
       readonly property alias previewText: previewText
       readonly property bool previewed: line < root.firstSourceLine || line > root.lastSourceLine
 
@@ -231,29 +262,39 @@ TextArea {
       // The shade behind a code block, under the source as well.
       Rectangle {
         visible: row.preview.code
-        x: root.leftPadding - Style.space(4)
-        width: root.textWidth + Style.space(8)
+        x: root.leftPadding
+        width: root.shadeWidth
         height: row.height
         color: root.shade
+      }
+
+      // A bar for each quote the line is inside, down all of its rows.
+      Repeater {
+        model: row.previewed ? row.preview.quote : 0
+        Rectangle {
+          required property int index
+          x: root.leftPadding + index * 2 * root.cell
+          width: Style.space(2)
+          height: row.height
+          color: Commons.Color.accent
+        }
       }
 
       // The language of a code block, in the corner so it doesn't read as code.
       Text {
         visible: row.previewed && text !== ""
-        anchors { right: parent.right; rightMargin: root.rightPadding }
-        height: parent.height
-        verticalAlignment: Text.AlignVCenter
+        x: root.leftPadding + root.shadeWidth - root.cell - width
+        y: root.languageBaseline - baselineOffset
         textFormat: Text.PlainText
         text: row.preview.language || ""
         color: root.color
         opacity: 0.5
-        font.family: Style.font.family
-        font.pixelSize: Style.font.caption
+        font: captionMetrics.font
       }
 
       PreviewText {
         id: previewText
-        x: root.leftPadding
+        preview: row.preview
         text: row.visible && row.previewed ? row.preview.html : ""
       }
     }
