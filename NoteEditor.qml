@@ -4,8 +4,10 @@ import QtQuick
 import QtQuick.Controls
 import qs.Commons
 import qs.Commons as Commons
+import "Markdown.js" as Markdown
 
-// The text area, with line numbers and VS Code's line-editing keys.
+// The text area, with line numbers, a Markdown preview of every line but the
+// one being edited, and VS Code's line-editing keys.
 TextArea {
   id: root
 
@@ -25,37 +27,302 @@ TextArea {
 
   readonly property string indent: "  "
 
+  signal linkFollowed(string url)
+
   FontMetrics { id: metrics; font: root.font }
 
-  // Where each line starts, top to bottom. A wrapped line has one number, so
-  // this follows the layout, not only the text.
-  readonly property real gutter: metrics.advanceWidth("0") * Math.max(2, String(lineCountOf(text)).length)
-  readonly property var lineTops: {
+  // --- layout --------------------------------------------------------------
+  //
+  // The text area holds the plain source of the whole note, but only the lines
+  // the selection touches are seen as it draws them. Every other line is
+  // covered by a preview with a height of its own, so a line has two places:
+  // where the text area has it (nativeTops) and where it is seen (seenTops,
+  // measured from the top of the note). The text area is moved up by `shift`,
+  // which brings its source lines to where they are seen.
+
+  required property Flickable flickable
+  readonly property var lines: text.split("\n")
+  readonly property var previews: Markdown.render(lines, String(Commons.Color.accent))
+  readonly property int firstSourceLine: lineCountOf(text.slice(0, selectionStart)) - 1
+  readonly property int lastSourceLine: lineCountOf(text.slice(0, selectionEnd)) - 1
+  readonly property real gutter: metrics.advanceWidth("0") * Math.max(2, String(lines.length).length)
+  readonly property real textWidth: width - leftPadding - rightPadding
+
+  // Both lists end with the bottom of the last line.
+  readonly property var nativeTops: {
     var layout = [width, contentHeight, leftPadding, font.pixelSize]
     var tops = []
-    for (let at = 0; ; at++) {
-      tops.push(positionToRectangle(at).y)
-      at = text.indexOf("\n", at)
-      if (at < 0) return tops
+    var at = 0
+    for (const line of lines) {
+      // The text can be a change ahead of `lines` for a moment.
+      tops.push(positionToRectangle(Math.min(at, length)).y)
+      at += line.length + 1
     }
+    tops.push(topPadding + contentHeight)
+    return tops
   }
+  property var seenTops: [0, 0]
+  readonly property real seenHeight: seenTops[seenTops.length - 1] + bottomPadding
+  readonly property real shift: (nativeTops[firstSourceLine] || 0) - (seenTops[firstSourceLine] || 0)
+
+  y: -shift
+  width: flickable.width
+  height: implicitHeight
+
+  readonly property var layoutInputs: [nativeTops, previews, firstSourceLine, lastSourceLine, textWidth, font]
+  onLayoutInputsChanged: placeLines()
+  onCursorRectangleChanged: Qt.callLater(showCursor)
+
+  // Not a binding, since measuring a preview changes `ruler`.
+  function placeLines() {
+    var tops = []
+    var top = topPadding
+    for (let line = 0; line < lines.length; line++) {
+      tops.push(top)
+      const native = (nativeTops[line + 1] - nativeTops[line]) || 0
+      const source = line >= firstSourceLine && line <= lastSourceLine
+      top += source ? native : previewHeight(previews[line] ? previews[line].html : "", native)
+    }
+    tops.push(top)
+    seenTops = tops
+  }
+
+  property var knownHeights: new Map()
+  property string knownFor: ""
+
+  function previewHeight(html, native) {
+    // A plain line on a single row is as tall as its source.
+    if (html.indexOf("<") < 0 && native < metrics.height * 1.5) return native
+    var measuredFor = textWidth + " " + font
+    if (knownFor !== measuredFor || knownHeights.size > 5000) {
+      knownHeights = new Map()
+      knownFor = measuredFor
+    }
+    var height = knownHeights.get(html)
+    if (height === undefined) {
+      ruler.text = html
+      height = ruler.contentHeight
+      knownHeights.set(html, height)
+    }
+    return height
+  }
+
+  component PreviewText: Text {
+    width: root.textWidth
+    textFormat: Text.StyledText
+    wrapMode: Text.Wrap
+    color: root.color
+    linkColor: Commons.Color.accent
+    font: root.font
+  }
+
+  PreviewText { id: ruler; visible: false }
 
   function lineCountOf(text) { return text.split("\n").length }
 
+  // The line seen at a height in the note.
+  function lineAt(height) {
+    var low = 0, high = seenTops.length - 2
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2)
+      if (seenTops[middle] <= height) low = middle
+      else high = middle - 1
+    }
+    return low
+  }
+
+  // The text position seen at a height in the note.
+  function positionSeenAt(x, height) {
+    var line = lineAt(height)
+    var top = nativeTops[line], bottom = nativeTops[line + 1]
+    return positionAt(x, Math.max(top, Math.min(top + height - seenTops[line], bottom - 1)))
+  }
+
+  // The position of the mark of the task whose box is seen at a point, or -1.
+  function taskMarkAt(x, height) {
+    var line = lineAt(height)
+    if (line >= firstSourceLine && line <= lastSourceLine) return -1
+    // The preview has a box only if it's a task, and not in a code block.
+    if (!/[\u{F0131}\u{F0135}]/u.test(previews[line] ? previews[line].html : "")) return -1
+    var box = Markdown.taskBox(lines[line])
+    if (!box || height > seenTops[line] + metrics.height) return -1
+    var cell = metrics.advanceWidth("0")
+    var left = leftPadding + box.column * cell
+    if (x < left - cell / 2 || x > left + cell * 2) return -1
+    return lines.slice(0, line).join("\n").length + (line > 0 ? 1 : 0) + box.mark
+  }
+
+  // The address of the link seen at a point, or "".
+  function linkSeenAt(x, height) {
+    var line = lineAt(height)
+    if (height >= seenHeight) return ""
+    if (line < firstSourceLine || line > lastSourceLine) {
+      const row = rows.itemAt(line % rows.count)
+      return row && row.line === line ? decodeURIComponent(row.previewText.linkAt(x - leftPadding, height - seenTops[line])) : ""
+    }
+    var position = positionSeenAt(x, height)
+    return Markdown.linkAt(lines[line], position - lineStart(position))
+  }
+
+  function scrollTo(position) {
+    flickable.contentY = Math.max(0, Math.min(position, flickable.contentHeight - flickable.height))
+  }
+
+  // Follows the cursor when it moves, not when the text around it changes, so
+  // ticking a task doesn't scroll away from it.
+  property int shownPosition: -1
+
+  function showCursor() {
+    if (cursorPosition === shownPosition) return
+    shownPosition = cursorPosition
+    var top = y + cursorRectangle.y
+    var bottom = top + cursorRectangle.height
+    if (top - topPadding < flickable.contentY) scrollTo(top - topPadding)
+    else if (bottom + bottomPadding > flickable.contentY + flickable.height)
+      scrollTo(bottom + bottomPadding - flickable.height)
+  }
+
+  // Only the lines on screen have a number and a preview. Each item keeps its
+  // line while that stays on screen, so scrolling by a line redraws one.
   Repeater {
-    model: root.lineTops.length
-    Text {
+    id: rows
+    readonly property int firstLine: root.lineAt(root.flickable.contentY)
+    model: Math.ceil(root.flickable.height / metrics.height) + 2
+
+    Item {
+      id: row
       required property int index
-      width: root.gutter
-      y: root.lineTops[index] || 0
-      horizontalAlignment: Text.AlignRight
-      textFormat: Text.PlainText
-      text: index + 1
-      color: root.color
-      opacity: 0.4
-      font: root.font
+      readonly property int line: rows.firstLine + (((index - rows.firstLine) % rows.count) + rows.count) % rows.count
+      readonly property real seenTop: root.seenTops[line] || 0
+      readonly property var preview: root.previews[line] || { html: "", code: false }
+      readonly property alias previewText: previewText
+      readonly property bool previewed: line < root.firstSourceLine || line > root.lastSourceLine
+
+      visible: line < root.lines.length
+      y: seenTop + root.shift
+      width: root.width
+      height: visible ? (root.seenTops[line + 1] || seenTop) - seenTop : 0
+
+      Text {
+        width: root.gutter
+        // Level with a taller heading, but on the first row of a wrapped line.
+        height: row.height < metrics.height * 1.9 ? row.height : metrics.height
+        horizontalAlignment: Text.AlignRight
+        verticalAlignment: Text.AlignVCenter
+        textFormat: Text.PlainText
+        text: row.line + 1
+        color: root.color
+        opacity: 0.4
+        font: root.font
+      }
+
+      Rectangle {
+        visible: row.previewed
+        x: root.leftPadding
+        width: root.textWidth
+        height: row.height
+        color: Qt.alpha(Commons.Color.popups.background, 1)
+      }
+
+      // The shade behind a code block, under the source as well.
+      Rectangle {
+        visible: row.preview.code
+        x: root.leftPadding - Style.space(4)
+        width: root.textWidth + Style.space(8)
+        height: row.height
+        color: Qt.alpha(Commons.Color.popups.text, 0.08)
+      }
+
+      // The language of a code block, in the corner so it doesn't read as code.
+      Text {
+        visible: row.previewed && text !== ""
+        anchors { right: parent.right; rightMargin: root.rightPadding }
+        height: parent.height
+        verticalAlignment: Text.AlignVCenter
+        textFormat: Text.PlainText
+        text: row.preview.language || ""
+        color: root.color
+        opacity: 0.5
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+      }
+
+      PreviewText {
+        id: previewText
+        x: root.leftPadding
+        text: row.visible && row.previewed ? row.preview.html : ""
+      }
     }
   }
+
+  // Cover what the text area draws above the first line and below the last.
+  Rectangle {
+    x: root.leftPadding
+    y: root.shift
+    width: root.textWidth
+    height: root.topPadding
+    visible: root.firstSourceLine > 0
+    color: Qt.alpha(Commons.Color.popups.background, 1)
+  }
+
+  Rectangle {
+    x: root.leftPadding
+    y: root.seenHeight - root.bottomPadding + root.shift
+    width: root.textWidth
+    height: Math.max(0, root.height - y)
+    visible: root.lastSourceLine < root.lines.length - 1
+    color: Qt.alpha(Commons.Color.popups.background, 1)
+  }
+
+  // Clicks and drags go by where lines are seen. The area spans the view, so
+  // its y is a height in the note.
+  MouseArea {
+    y: root.shift
+    width: root.width
+    height: Math.max(root.flickable.height, root.seenHeight)
+    acceptedButtons: Qt.LeftButton | Qt.MiddleButton
+    hoverEnabled: true
+    property bool controlHeld: false
+    // Ticking a box takes it away for a moment, so the press keeps the hand.
+    cursorShape: from < 0 || root.taskMarkAt(mouseX, mouseY) >= 0 || (controlHeld && root.linkSeenAt(mouseX, mouseY))
+      ? Qt.PointingHandCursor : Qt.IBeamCursor
+    preventStealing: true
+    property int from: 0   // where a drag started, or -1 for a press on a box or a link
+
+    onPressed: function(mouse) {
+      root.forceActiveFocus()
+      var url = mouse.button === Qt.LeftButton && mouse.modifiers === Qt.ControlModifier ? root.linkSeenAt(mouse.x, mouse.y) : ""
+      if (url) {
+        from = -1
+        root.linkFollowed(url)
+        return
+      }
+      var line = root.lineAt(mouse.y)
+      var mark = mouse.button === Qt.LeftButton && mouse.modifiers === Qt.NoModifier ? root.taskMarkAt(mouse.x, mouse.y) : -1
+      if (mark >= 0) {
+        from = -1
+        root.replace(mark, mark + 1, root.text[mark] === " " ? "x" : " ", root.anchor(), root.cursorPosition)
+        return
+      }
+      var position = root.positionSeenAt(mouse.x, mouse.y)
+      var seenAt = root.seenTops[line] - root.flickable.contentY
+      from = mouse.modifiers & Qt.ShiftModifier ? root.anchor() : position
+      root.select(from, position)
+      // The line left behind may change height; keep the pressed one in place.
+      root.scrollTo(root.seenTops[line] - seenAt)
+      // The text area pastes the primary selection, now that the line is its own.
+      if (mouse.button === Qt.MiddleButton) mouse.accepted = false
+    }
+    onPositionChanged: function(mouse) {
+      controlHeld = !!(mouse.modifiers & Qt.ControlModifier)
+      if (pressed && from >= 0) root.select(from, root.positionSeenAt(mouse.x, mouse.y))
+    }
+    onReleased: from = Math.max(0, from)
+    onCanceled: from = Math.max(0, from)
+    onDoubleClicked: if (from >= 0) root.selectWord()
+  }
+
+  // --- editing -------------------------------------------------------------
 
   function lineStart(position) {
     return position > 0 ? text.lastIndexOf("\n", position - 1) + 1 : 0
@@ -79,25 +346,37 @@ TextArea {
   }
 
   // Qt records the insert and the remove as two undo steps and has no way to
-  // group them, so remember the text between the two and let undo and redo
-  // pass over it.
+  // group them, so remember the text between the two, for undo and redo to pass
+  // over, and the selection on either side, which Qt doesn't restore.
   property var halfway: []
 
   function replace(start, end, replacement, newAnchor, newCursor) {
+    var before = [anchor(), cursorPosition]
     insert(start, replacement)
-    halfway = halfway.slice(-99).concat(text)
+    halfway = halfway.slice(-99).concat({ text: text, before: before, after: [newAnchor, newCursor] })
     remove(start + replacement.length, end + replacement.length)
     select(newAnchor, newCursor)
   }
 
+  function editHalfway() {
+    var now = text
+    return halfway.filter(function(edit) { return edit.text === now }).pop()
+  }
+
   function undoEdit() {
     undo()
-    if (halfway.indexOf(text) >= 0) undo()
+    var edit = editHalfway()
+    if (!edit) return
+    undo()
+    select(...edit.before)
   }
 
   function redoEdit() {
     redo()
-    if (halfway.indexOf(text) >= 0) redo()
+    var edit = editHalfway()
+    if (!edit) return
+    redo()
+    select(...edit.after)
   }
 
   function moveLines(direction) {
@@ -171,6 +450,70 @@ TextArea {
     }
   }
 
+  // Typing an opening mark over a selection puts it in a pair and keeps it
+  // selected, so a second * makes it bold. With nothing selected, brackets,
+  // double quotes and backticks close themselves.
+  readonly property var pairs: ({ "(": ")", "[": "]", "{": "}", "<": ">", "\"": "\"", "'": "'",
+                                  "`": "`", "*": "*", "_": "_", "~": "~", "=": "=" })
+
+  function typePair(typed) {
+    var close = pairs[typed]
+    if (selectionStart !== selectionEnd) {
+      if (!close) return false
+      replace(selectionStart, selectionEnd, typed + selectedText.replace(/\u2029/g, "\n") + close, anchor() + 1, cursorPosition + 1)
+      return true
+    }
+    var before = text.slice(cursorPosition - 1, cursorPosition)
+    var after = text.slice(cursorPosition, cursorPosition + 1)
+    if (")]}\"`".indexOf(typed) >= 0 && after === typed && !needsClosing(typed)) {
+      cursorPosition++
+      return true
+    }
+    // Nothing closes itself right before a word.
+    if ("([{\"`".indexOf(typed) < 0 || !/^[\s)\]}]?$/.test(after)) return false
+    // A quote after a word or another quote ends something, or is a ``` fence.
+    if (typed === close && (before === typed || /\w/.test(before))) return false
+    insert(cursorPosition, typed + close)
+    cursorPosition--
+    return true
+  }
+
+  // Whether the line has an open bracket still waiting for this one.
+  function needsClosing(bracket) {
+    var open = { ")": "(", "]": "[", "}": "{" }[bracket]
+    if (!open) return false
+    var line = text.slice(lineStart(cursorPosition), lineEnd(cursorPosition))
+    return line.split(open).length > line.split(bracket).length
+  }
+
+  // Enter after a ``` that starts a code block adds the one that ends it.
+  function closeFence() {
+    if (selectionStart !== selectionEnd || cursorPosition !== lineEnd(cursorPosition)) return false
+    var fence = Markdown.missingFence(lines, firstSourceLine)
+    if (!fence) return false
+    var inside = cursorPosition + 1
+    insert(cursorPosition, "\n\n" + /^ */.exec(lines[firstSourceLine])[0] + fence)
+    cursorPosition = inside
+    return true
+  }
+
+  function followLink() {
+    var line = lines[lineCountOf(text.slice(0, cursorPosition)) - 1]
+    var column = cursorPosition - lineStart(cursorPosition)
+    // The cursor right after a link counts as on it.
+    var url = Markdown.linkAt(line, column) || Markdown.linkAt(line, column - 1)
+    if (url) linkFollowed(url)
+  }
+
+  // Backspace between the two marks of an empty pair takes both.
+  function removePair() {
+    var before = text.slice(cursorPosition - 1, cursorPosition)
+    if (selectionStart !== selectionEnd || !before || "([{\"`".indexOf(before) < 0) return false
+    if (text[cursorPosition] !== pairs[before]) return false
+    remove(cursorPosition - 1, cursorPosition + 1)
+    return true
+  }
+
   // Runs the command for a key press; false when it isn't one of these.
   function handleKey(event) {
     var mods = event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.ShiftModifier | Qt.MetaModifier)
@@ -178,9 +521,14 @@ TextArea {
     var enter = key === Qt.Key_Return || key === Qt.Key_Enter
     var up = key === Qt.Key_Up, down = key === Qt.Key_Down
 
+    if ((mods === 0 || mods === Qt.ShiftModifier) && event.text.length === 1 && typePair(event.text)) return true
+    if (mods === 0 && key === Qt.Key_Backspace && removePair()) return true
+    if (mods === 0 && enter && closeFence()) return true
+
     if (mods === Qt.AltModifier && (up || down)) moveLines(up ? -1 : 1)
     else if (mods === (Qt.AltModifier | Qt.ShiftModifier) && (up || down)) copyLines(up ? -1 : 1)
     else if (mods === Qt.ControlModifier && enter) insertLine(1)
+    else if (mods === Qt.AltModifier && enter) followLink()
     else if (mods === Qt.ControlModifier && key === Qt.Key_L) selectLines()
     else if (mods === Qt.ControlModifier && key === Qt.Key_BracketRight) indentLines(1)
     else if (mods === Qt.ControlModifier && key === Qt.Key_BracketLeft) indentLines(-1)

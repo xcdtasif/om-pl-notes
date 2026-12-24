@@ -278,9 +278,19 @@ Item {
 
     WheelScroll { flickable: scroll }
 
-    TextArea.flickable: NoteEditor {
+    contentWidth: width
+    contentHeight: noteText.seenHeight
+
+    NoteEditor {
       id: noteText
+      flickable: scroll
       placeholderText: root.strings.t("placeholder")
+
+      // Close the panel, which would otherwise stay in front of the browser.
+      onLinkFollowed: function(url) {
+        Quickshell.execDetached(["xdg-open", url])
+        root.closeRequested()
+      }
 
       onTextChanged: {
         if (root.loading) return
@@ -310,7 +320,7 @@ Item {
       anchors { left: parent.left; right: trashButton.left; verticalCenter: parent.verticalCenter; leftMargin: Style.space(4) }
       textFormat: Text.PlainText
       text: root.error ? root.strings.t(root.error)
-        : root.currentNote ? new Date(root.currentNote.time).toLocaleString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat) : ""
+        : root.currentNote ? new Date(root.currentNote.time).toLocaleString(Qt.locale(Commons.I18n.formatLocale), "hh-mm :: dd-MM-yy") : ""
       elide: Text.ElideRight
       color: root.error ? Commons.Color.urgent : Commons.Color.popups.text
       opacity: root.error ? 1 : 0.6
