@@ -58,9 +58,10 @@ TextArea {
     var layout = [width, contentHeight, leftPadding, font.pixelSize]
     var tops = []
     var at = 0
+    const end = length
     for (const line of lines) {
       // The text can be a change ahead of `lines` for a moment.
-      tops.push(positionToRectangle(Math.min(at, length)).y)
+      tops.push(positionToRectangle(Math.min(at, end)).y)
       at += line.length + 1
     }
     tops.push(topPadding + contentHeight)
@@ -78,15 +79,42 @@ TextArea {
   onLayoutInputsChanged: placeLines()
   onCursorRectangleChanged: Qt.callLater(showCursor)
 
-  // Not a binding, since measuring a preview changes `ruler`.
+  // Not a binding, since measuring a preview changes `ruler`. This runs for
+  // every line on each key press, and reading a property is slow next to
+  // reading a variable, so the loop only reads variables.
   function placeLines() {
+    const native = nativeTops, shown = previews
+    const first = firstSourceLine, last = lastSourceLine
+    const count = lines.length
+    const oneRow = metrics.height * 1.5
+    var measuredFor = textWidth + " " + font
+    if (knownFor !== measuredFor || knownHeights.size > 5000) {
+      knownHeights = new Map()
+      knownFor = measuredFor
+    }
+    const known = knownHeights
     var tops = []
     var top = topPadding
-    for (let line = 0; line < lines.length; line++) {
+    for (let line = 0; line < count; line++) {
       tops.push(top)
-      const native = (nativeTops[line + 1] - nativeTops[line]) || 0
-      const source = line >= firstSourceLine && line <= lastSourceLine
-      top += source ? native : previewHeight(previews[line], native)
+      const height = (native[line + 1] - native[line]) || 0
+      const preview = shown[line]
+      if (!preview || !preview.html || (line >= first && line <= last)) {
+        top += height
+      } else if (!preview.quote && !preview.code && height < oneRow && preview.html.indexOf("<") < 0) {
+        // A plain line on a single row is as tall as its source.
+        top += height
+      } else {
+        const key = (preview.code ? "code" : preview.quote) + preview.html
+        let measured = known.get(key)
+        if (measured === undefined) {
+          ruler.preview = preview
+          ruler.text = preview.html
+          measured = ruler.contentHeight
+          known.set(key, measured)
+        }
+        top += measured
+      }
     }
     tops.push(top)
     seenTops = tops
@@ -94,26 +122,6 @@ TextArea {
 
   property var knownHeights: new Map()
   property string knownFor: ""
-
-  function previewHeight(preview, native) {
-    if (!preview || !preview.html) return native
-    // A plain line on a single row is as tall as its source.
-    if (!preview.quote && !preview.code && preview.html.indexOf("<") < 0 && native < metrics.height * 1.5) return native
-    var measuredFor = textWidth + " " + font
-    if (knownFor !== measuredFor || knownHeights.size > 5000) {
-      knownHeights = new Map()
-      knownFor = measuredFor
-    }
-    var key = (preview.code ? "code" : preview.quote) + preview.html
-    var height = knownHeights.get(key)
-    if (height === undefined) {
-      ruler.preview = preview
-      ruler.text = preview.html
-      height = ruler.contentHeight
-      knownHeights.set(key, height)
-    }
-    return height
-  }
 
   readonly property real cell: metrics.advanceWidth("0")
   // Up to the last whole character that fits, where a full row of text ends.
