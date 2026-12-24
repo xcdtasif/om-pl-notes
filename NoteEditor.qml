@@ -24,6 +24,32 @@ TextArea {
   font.family: Style.font.family
   font.pixelSize: Style.font.body
   tabStopDistance: metrics.advanceWidth("0") * 2
+  // Blinks slower than the default cursor, 0.6 seconds on and 0.6 off, and
+  // starts over when it moves so it can be seen while typing.
+  cursorDelegate: Rectangle {
+    id: cursor
+    property bool lit: true
+    visible: root.cursorVisible && lit
+    width: 1
+    color: root.color
+
+    Timer {
+      id: blink
+      interval: 600
+      repeat: true
+      running: root.cursorVisible
+      onRunningChanged: cursor.lit = true
+      onTriggered: cursor.lit = !cursor.lit
+    }
+
+    Connections {
+      target: root
+      function onCursorPositionChanged() {
+        cursor.lit = true
+        if (blink.running) blink.restart()
+      }
+    }
+  }
 
   readonly property string indent: "  "
 
