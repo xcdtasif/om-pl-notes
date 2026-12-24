@@ -30,12 +30,22 @@ BarWidget {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: "󱞂"
-    fontSize: Style.font.icon
-    centerFigures: false
+    // The icon is a drawing, so the label only makes the button count as filled.
+    text: " "
+    labelVisible: false
+    fixedWidth: vertical ? -1 : Style.bar.iconSlot
+    fixedHeight: vertical ? Style.bar.iconSlot : -1
     tooltipText: catalog.t("tooltip")
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.LeftButton) root.opened = !root.opened
+    }
+
+    NoteIcon {
+      anchors.centerIn: parent
+      width: Style.bar.iconSize
+      height: width
+      scale: button.pressScale
+      color: button.foreground
     }
   }
 
