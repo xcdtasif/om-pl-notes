@@ -133,12 +133,8 @@ TextArea {
     // would scroll up for it.
     if (!native.settled || native.length !== count + 1 || shown.length !== count) return
     const oneRow = metrics.height * 1.5
-    var measuredFor = textWidth + " " + font
-    if (knownFor !== measuredFor || knownHeights.size > 5000) {
-      knownHeights = new Map()
-      knownFor = measuredFor
-    }
-    const known = knownHeights
+    // A preview keeps its height for as long as the text is laid out like this.
+    const layout = textWidth + " " + font
     var tops = []
     var top = topPadding
     for (let line = 0; line < count; line++) {
@@ -151,23 +147,18 @@ TextArea {
         // A plain line on a single row is as tall as its source.
         top += height
       } else {
-        const key = (preview.code ? "code" : preview.quote) + preview.html
-        let measured = known.get(key)
-        if (measured === undefined) {
+        if (preview.layout !== layout) {
           ruler.preview = preview
           ruler.text = preview.html
-          measured = ruler.contentHeight
-          known.set(key, measured)
+          preview.height = ruler.contentHeight
+          preview.layout = layout
         }
-        top += measured
+        top += preview.height
       }
     }
     tops.push(top)
     seenTops = tops
   }
-
-  property var knownHeights: new Map()
-  property string knownFor: ""
 
   // The width of a character. advanceWidth() is a call, which a binding doesn't
   // follow, so read the font for it to be measured again when that changes.

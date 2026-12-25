@@ -507,8 +507,9 @@ function indent(space) {
   return space.replace(/\t/g, "  ").replace(/ /g, "&nbsp;")
 }
 
-// The previews from the last render, so a key press only renders the line it
-// changed.
+// The previews of the lines seen before, so a key press only renders the line it
+// changed. Every version of a line being typed ends up here, so it's emptied
+// when it grows too long.
 let rendered = new Map()
 let renderedColors = ""
 
@@ -526,8 +527,8 @@ function closesFence(line, fence) {
 // rest of the note into code.
 function render(lines, colors) {
   const key = colors.accent + colors.shade
-  const known = key === renderedColors ? rendered : new Map()
-  rendered = new Map()
+  if (key !== renderedColors || rendered.size > lines.length + 2000)
+    rendered = new Map()
   renderedColors = key
   const previews = []
   // Fences already found to have no end below, not to search for again.
@@ -546,14 +547,22 @@ function render(lines, colors) {
           language: mark[3].trim(),
           end: end,
         })
-        while (++i < end)
-          previews.push({ html: sourceLine(lines[i]), quote: 0, code: true })
+        while (++i < end) {
+          // No line has a line break, so this can't be mixed up with one.
+          const name = "\n" + lines[i]
+          let preview = rendered.get(name)
+          if (!preview) {
+            preview = { html: sourceLine(lines[i]), quote: 0, code: true }
+            rendered.set(name, preview)
+          }
+          previews.push(preview)
+        }
         previews.push({ html: "", quote: 0, code: true })
         continue
       }
       unclosed.add(mark[2])
     }
-    let preview = known.get(line)
+    let preview = rendered.get(line)
     if (!preview) {
       const marks = quoteMarks(line)
       const html = renderLine(line.slice(marks.length), colors)
@@ -562,8 +571,8 @@ function render(lines, colors) {
         quote: marks.split(">").length - 1,
         code: false,
       }
+      rendered.set(line, preview)
     }
-    rendered.set(line, preview)
     previews.push(preview)
   }
   return previews
