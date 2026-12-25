@@ -285,7 +285,27 @@ Item {
     anchors { left: divider.right; right: parent.right; top: parent.top; bottom: footer.top; leftMargin: root.gap; rightMargin: -root.gap; bottomMargin: Style.space(6) }
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    ScrollBar.vertical: ScrollBar {}
+    // Shown for as long as the note doesn't fit: by itself it would only show
+    // while the Flickable moves, which WheelScroll doesn't count as.
+    ScrollBar.vertical: ScrollBar {
+      id: scrollBar
+      readonly property bool inUse: pressed || scrollHover.hovered
+      policy: scroll.contentHeight > scroll.height ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+      minimumSize: 0.1
+      padding: 0
+      width: root.gap
+      HoverHandler { id: scrollHover; cursorShape: Qt.ArrowCursor }
+      contentItem: Item {
+        Rectangle {
+          anchors.horizontalCenter: parent.horizontalCenter
+          width: Style.space(scrollBar.inUse ? 4 : 3)
+          height: parent.height
+          radius: width / 2
+          color: Commons.Color.popups.text
+          opacity: scrollBar.inUse ? 0.4 : 0.2
+        }
+      }
+    }
 
     WheelScroll { flickable: scroll }
 
