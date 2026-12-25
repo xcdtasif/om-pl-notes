@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "xcdtasif.notes",
   "name": "Notes",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "author": "xcdtasif",
   "description": "Write notes from the bar, saved as Markdown files",
   "kinds": ["bar-widget"],
