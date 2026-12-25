@@ -93,9 +93,9 @@ omarchy plugin update xcdtasif.notes
 omarchy restart shell
 ```
 
-The update shows the changes and asks before applying them. The bar keeps
-running the old code until the shell restarts. Your notes and the widget's place
-on the bar are kept.
+The update shows the changes and asks before applying them. If they fill the
+screen, press `q` to get to the question. The bar keeps running the old code
+until the shell restarts. Your notes and the widget's place on the bar are kept.
 
 ## Uninstall
 
