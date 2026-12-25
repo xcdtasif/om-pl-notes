@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import Quickshell
 import qs.Commons
 import qs.Commons as Commons
 import "Markdown.js" as Markdown
@@ -63,6 +64,9 @@ TextArea {
 
   readonly property string indent: "  "
 
+  // Shown for a moment after a click copied some code.
+  property string copiedText: "Copied"
+
   signal linkFollowed(string url)
 
   FontMetrics { id: metrics; font: root.font }
@@ -102,6 +106,7 @@ TextArea {
       at += line.length + 1
     }
     tops.push(topPadding + contentHeight)
+    tops.settled = at - 1 === end
     return tops
   }
   property var seenTops: [0, 0]
@@ -123,6 +128,10 @@ TextArea {
     const native = nativeTops, shown = previews
     const first = firstSourceLine, last = lastSourceLine
     const count = lines.length
+    // While the text changes, these are updated one after the other. Placing
+    // lines in between can make the note too short for a moment, and the view
+    // would scroll up for it.
+    if (!native.settled || native.length !== count + 1 || shown.length !== count) return
     const oneRow = metrics.height * 1.5
     var measuredFor = textWidth + " " + font
     if (knownFor !== measuredFor || knownHeights.size > 5000) {
@@ -198,11 +207,35 @@ TextArea {
 
   PreviewText { id: ruler; visible: false }
 
+  // Finds the character at a point in a preview, which Text can't.
+  TextEdit {
+    id: probe
+    visible: false
+    readOnly: true
+    textFormat: TextEdit.RichText
+    wrapMode: TextEdit.Wrap
+    font: root.font
+  }
+
+  // Puts a line's preview in the probe, and returns where the point is in it.
+  function probeAt(line, x, height) {
+    var preview = previews[line]
+    ruler.preview = preview
+    probe.width = ruler.width
+    probe.text = preview.html
+    return Qt.point(x - ruler.x, height - seenTops[line])
+  }
+
+  function isPreviewed(line) {
+    return line < firstSourceLine || line > lastSourceLine
+  }
+
   function lineCountOf(text) { return text.split("\n").length }
 
   // The line seen at a height in the note.
   function lineAt(height) {
-    var low = 0, high = seenTops.length - 2
+    // The tops can still have a line that was just deleted.
+    var low = 0, high = Math.min(seenTops.length - 2, lines.length - 1)
     while (low < high) {
       const middle = Math.ceil((low + high) / 2)
       if (seenTops[middle] <= height) low = middle
@@ -211,23 +244,51 @@ TextArea {
     return low
   }
 
-  // The text position seen at a height in the note.
+  // The text position seen at a point in the note.
   function positionSeenAt(x, height) {
     var line = lineAt(height)
     var top = nativeTops[line], bottom = nativeTops[line + 1]
-    if (previews[line] && (line < firstSourceLine || line > lastSourceLine)) {
-      // The source starts at the left edge, a quote's with its marks.
-      x -= insetOf(previews[line])
-      if (previews[line].quote && height < seenTops[line] + metrics.height)
-        x += Markdown.quoteMarks(lines[line]).length * cell
+    if (isPreviewed(line) && previews[line] && previews[line].html) {
+      const point = probeAt(line, x, height)
+      const seen = probe.positionAt(point.x, point.y)
+      const columns = Markdown.seenColumns(lines[line], previews[line].code)
+      return positionIn(lines, line, seen < probe.length ? columns[seen] : lines[line].length)
     }
     return positionAt(x, Math.max(top, Math.min(top + height - seenTops[line], bottom - 1)))
+  }
+
+  // The inline code seen at a point, or "".
+  function codeSeenAt(x, height) {
+    var line = lineAt(height)
+    if (height >= seenHeight) return ""
+    if (!isPreviewed(line)) {
+      const position = positionSeenAt(x, height)
+      return previews[line].code ? "" : Markdown.codeAt(lines[line], position - lineStart(position))
+    }
+    if (!previews[line] || previews[line].html.indexOf("<span") < 0) return ""
+    var point = probeAt(line, x, height)
+    var seen = probe.positionAt(point.x, point.y)
+    if (seen > 0 && probe.positionToRectangle(seen).x > point.x) seen--
+    // Past the end of a row there's no character at the point.
+    var place = probe.positionToRectangle(seen)
+    if (seen >= probe.length || point.x < place.x || point.x > place.x + cell * 1.5 || point.y > place.y + place.height) return ""
+    return Markdown.codeAt(lines[line], Markdown.seenColumns(lines[line], false)[seen])
+  }
+
+  // The code of the block whose language or copy icon is seen at a point, or "".
+  function blockSeenAt(x, height) {
+    var line = lineAt(height)
+    var row = rows.itemAt(line % rows.count)
+    if (!isPreviewed(line) || !previews[line] || !previews[line].end || !row || row.line !== line) return ""
+    var label = row.languageLabel
+    if (x < label.x - cell || x > label.x + label.width + cell) return ""
+    return lines.slice(line + 1, previews[line].end).join("\n")
   }
 
   // The position of the mark of the task whose box is seen at a point, or -1.
   function taskMarkAt(x, height) {
     var line = lineAt(height)
-    if (line >= firstSourceLine && line <= lastSourceLine) return -1
+    if (!isPreviewed(line)) return -1
     // The preview has a box only if it's a task, and not in a code block.
     if (!/[\u{F0131}\u{F0135}]/u.test(previews[line] ? previews[line].html : "")) return -1
     var box = Markdown.taskBox(lines[line])
@@ -241,7 +302,7 @@ TextArea {
   function linkSeenAt(x, height) {
     var line = lineAt(height)
     if (height >= seenHeight) return ""
-    if (line < firstSourceLine || line > lastSourceLine) {
+    if (isPreviewed(line)) {
       const row = rows.itemAt(line % rows.count)
       return row && row.line === line ? decodeURIComponent(row.previewText.linkAt(x - row.previewText.x, height - seenTops[line])) : ""
     }
@@ -281,7 +342,8 @@ TextArea {
       readonly property real seenTop: root.seenTops[line] || 0
       readonly property var preview: root.previews[line] || { html: "", quote: 0, code: false }
       readonly property alias previewText: previewText
-      readonly property bool previewed: line < root.firstSourceLine || line > root.lastSourceLine
+      readonly property alias languageLabel: languageLabel
+      readonly property bool previewed: root.isPreviewed(line)
 
       visible: line < root.lines.length
       y: seenTop + root.shift
@@ -330,13 +392,15 @@ TextArea {
         }
       }
 
-      // The language of a code block, in the corner so it doesn't read as code.
+      // The language of a code block, in the corner so it doesn't read as code,
+      // or a copy icon. Clicking it copies the block.
       Text {
+        id: languageLabel
         visible: row.previewed && text !== ""
         x: root.leftPadding + root.shadeWidth - root.cell - width
         y: root.languageBaseline - baselineOffset
         textFormat: Text.PlainText
-        text: row.preview.language || ""
+        text: row.preview.language || (row.preview.end > row.line + 1 ? "\u{F018F}" : "")
         color: root.color
         opacity: 0.5
         font: captionMetrics.font
@@ -378,11 +442,13 @@ TextArea {
     acceptedButtons: Qt.LeftButton | Qt.MiddleButton
     hoverEnabled: true
     property bool controlHeld: false
+    property bool overCode: false
+    property bool overBlock: false
     // Ticking a box takes it away for a moment, so the press keeps the hand.
-    cursorShape: from < 0 || root.taskMarkAt(mouseX, mouseY) >= 0 || (controlHeld && root.linkSeenAt(mouseX, mouseY))
+    cursorShape: from < 0 || overBlock || (controlHeld && overCode) || root.taskMarkAt(mouseX, mouseY) >= 0 || (controlHeld && root.linkSeenAt(mouseX, mouseY))
       ? Qt.PointingHandCursor : Qt.IBeamCursor
     preventStealing: true
-    property int from: 0   // where a drag started, or -1 for a press on a box or a link
+    property int from: 0   // where a drag started, or -1 for a press on a box, a link or a block's label
 
     onPressed: function(mouse) {
       root.forceActiveFocus()
@@ -390,6 +456,14 @@ TextArea {
       if (url) {
         from = -1
         root.linkFollowed(url)
+        return
+      }
+      var code = mouse.button !== Qt.LeftButton ? ""
+        : mouse.modifiers === Qt.ControlModifier ? root.codeSeenAt(mouse.x, mouse.y)
+        : mouse.modifiers === Qt.NoModifier ? root.blockSeenAt(mouse.x, mouse.y) : ""
+      if (code) {
+        from = -1
+        copyCode(code, mouse.x, mouse.y)
         return
       }
       var line = root.lineAt(mouse.y)
@@ -411,10 +485,42 @@ TextArea {
     onPositionChanged: function(mouse) {
       controlHeld = !!(mouse.modifiers & Qt.ControlModifier)
       if (pressed && from >= 0) root.select(from, root.positionSeenAt(mouse.x, mouse.y))
+      if (pressed) return
+      overCode = root.codeSeenAt(mouse.x, mouse.y) !== ""
+      overBlock = root.blockSeenAt(mouse.x, mouse.y) !== ""
     }
     onReleased: from = Math.max(0, from)
     onCanceled: from = Math.max(0, from)
     onDoubleClicked: if (from >= 0) root.selectWord()
+
+    function copyCode(text, x, y) {
+      Quickshell.clipboardText = text
+      copied.x = Math.max(root.leftPadding, Math.min(x - copied.width / 2, root.leftPadding + root.textWidth - copied.width))
+      copied.y = y - copied.height * 1.5
+      if (copied.y < root.flickable.contentY) copied.y = y + copied.height
+      copiedTimer.restart()
+    }
+
+    Rectangle {
+      id: copied
+      visible: copiedTimer.running
+      width: copiedLabel.implicitWidth + root.cell * 2
+      height: copiedLabel.implicitHeight + Style.space(6)
+      color: Qt.alpha(Commons.Color.popups.background, 1)
+      border.width: 1
+      border.color: Qt.alpha(Commons.Color.popups.text, 0.4)
+
+      Text {
+        id: copiedLabel
+        anchors.centerIn: parent
+        textFormat: Text.PlainText
+        text: root.copiedText
+        color: root.color
+        font: captionMetrics.font
+      }
+
+      Timer { id: copiedTimer; interval: 1000 }
+    }
   }
 
   // --- editing -------------------------------------------------------------
@@ -447,10 +553,13 @@ TextArea {
 
   function replace(start, end, replacement, newAnchor, newCursor) {
     var before = [anchor(), cursorPosition]
+    var scrolled = flickable.contentY
     insert(start, replacement)
     halfway = halfway.slice(-99).concat({ text: text, before: before, after: [newAnchor, newCursor] })
     remove(start + replacement.length, end + replacement.length)
     select(newAnchor, newCursor)
+    // The note may have been shorter before the selection was back.
+    scrollTo(scrolled)
   }
 
   function editHalfway() {

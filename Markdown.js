@@ -1,8 +1,11 @@
 // Turns one line of Markdown into the small HTML subset Text.StyledText draws,
 // plus shaded spans for inline code, which take Text.RichText.
 // `colors` holds the accent and the shade behind code.
-// Everything from the note is escaped, and images are shown as their label, so
-// a note can't add markup of its own or load anything.
+// Everything from the note is escaped, so a note can't add markup of its own or
+// load anything. What isn't supported, like images, is shown as it's written.
+//
+// With a `map`, the functions also add to it the column in the source of every
+// character they show, `at` being the column their text starts at.
 
 function escapeHtml(text) {
   return text
@@ -14,11 +17,20 @@ function escapeHtml(text) {
     .replace(/ {2,}/g, (run) => "&nbsp;".repeat(run.length))
 }
 
-// Alternatives in order: escape, code, image or link, wiki link, bold,
-// strikethrough, italic. Qt's JavaScript has no lookbehind, so inline() checks
+function plain(text, map, at) {
+  if (map)
+    for (let i = 0; i < text.length; i++) {
+      map.push(at + i)
+      if (text[i] === "\t") map.push(at + i)
+    }
+  return escapeHtml(text)
+}
+
+// Alternatives in order: escape, code, image or link, bold, strikethrough,
+// italic, address. Qt's JavaScript has no lookbehind, so inline() checks
 // what comes before an underscore.
 const inlinePattern =
-  /\\([\\`*_~[\]#>-])|`([^`]+)`|!?\[([^\]]+)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)\)|\[\[([^\]]+)\]\]|\*\*(?=\S)(.+?)\*\*(?!\*)|__(?=\S)(.+?)__(?!\w)|~~(?=\S)(.+?)~~|\*(?=[^\s*])([^*]+)\*|_(?=[^\s_])([^_]+)_(?!\w)|(https?:\/\/(?:\([^\s()<>]*\)|[^\s()<>])*(?:\([^\s()<>]*\)|[^\s()<>.,;:!?'"*_~\]]))/
+  /\\([\\`*_~[\]#>-])|`([^`]+)`|!?\[([^\]]+)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)\)|\*\*(?=\S)(.+?)\*\*(?!\*)|__(?=\S)(.+?)__(?!\w)|~~(?=\S)(.+?)~~|\*(?=[^\s*])([^*]+)\*|_(?=[^\s_])([^_]+)_(?!\w)|(https?:\/\/(?:\([^\s()<>]*\)|[^\s()<>])*(?:\([^\s()<>]*\)|[^\s()<>.,;:!?'"*_~\]]))/
 
 // Only web and mail addresses are followed, so a note can't open a local file
 // or start a program.
@@ -26,23 +38,34 @@ function isFollowable(url) {
   return /^(https?:\/\/|mailto:)[^\s]+$/i.test(url)
 }
 
-// The address of the link at a column of a line of source, or "".
-function linkAt(line, column) {
+// What `pick` finds in the innermost match at a column of a line of source, or "".
+function findAt(line, column, pick) {
   let start = 0
   let match
   while ((match = inlinePattern.exec(line.slice(start)))) {
     const from = start + match.index
     const end = from + match[0].length
     if (from > column) return ""
-    const url = match[4] || match[11] || ""
-    if (column < end && isFollowable(url)) return url
+    const found = pick(match)
+    if (column < end && found) return found
     // Look inside bold and the like, which can hold a link of its own.
-    start = column < end && !url ? from + 1 : end
+    start = column < end ? from + 1 : end
   }
   return ""
 }
 
-function inline(text, colors) {
+function linkAt(line, column) {
+  return findAt(line, column, (match) => {
+    const url = match[4] || match[10] || ""
+    return isFollowable(url) ? url : ""
+  })
+}
+
+function codeAt(line, column) {
+  return findAt(line, column, (match) => match[2] || "")
+}
+
+function inline(text, colors, map, at) {
   let html = ""
   let before = ""
   let match
@@ -53,7 +76,6 @@ function inline(text, colors) {
       code,
       link,
       url,
-      wiki,
       bold,
       bold2,
       strike,
@@ -61,38 +83,43 @@ function inline(text, colors) {
       italic2,
       bare,
     ] = match
-    html += escapeHtml(text.slice(0, match.index))
+    const from = at + match.index
+    // How much of the text is dealt with, up to the end of the match or less.
+    let used = all.length
+    html += plain(text.slice(0, match.index), map, at)
     if (match.index > 0) before = text[match.index - 1]
-    // Underscores inside a word are part of it, as in snake_case.
     if (all[0] === "_" && /\w/.test(before)) {
-      const run = /^_+/.exec(all)[0]
-      html += run
-      before = "_"
-      text = text.slice(match.index + run.length)
-      continue
-    }
-    before = all[all.length - 1]
-    if (escaped) html += escapeHtml(escaped)
-    else if (code)
-      html += shaded("&nbsp;" + escapeHtml(code) + "&nbsp;", colors.shade)
-    else if (bare) html += anchor(bare, escapeHtml(bare), colors)
-    else if (link && isFollowable(url))
+      // Underscores inside a word are part of it, as in snake_case.
+      used = /^_+/.exec(all)[0].length
+      html += plain(all.slice(0, used), map, from)
+    } else if (escaped) html += plain(escaped, map, from + 1)
+    else if (code) {
+      if (map) map.push(from)
+      const body = plain(code, map, from + 1)
+      if (map) map.push(from + all.length - 1)
+      html += shaded("&nbsp;" + body + "&nbsp;", colors.shade)
+    } else if (bare) html += anchor(bare, plain(bare, map, from), colors)
+    else if (link && (all[0] === "!" || !isFollowable(url))) {
+      // The address of an image on the web is still a link.
+      if (isFollowable(url)) used = all.indexOf("](") + 2
+      html += plain(all.slice(0, used), map, from)
+    } else if (link) {
       // A link can't hold another, so an address as the label stays plain.
-      html += anchor(
-        url,
-        link.includes("://") ? escapeHtml(link) : inline(link, colors),
-        colors,
-      )
-    else if (link)
-      html += colored("<u>" + inline(link, colors) + "</u>", colors)
-    else if (wiki) html += colored("<u>" + escapeHtml(wiki) + "</u>", colors)
-    else if (bold || bold2)
-      html += "<b>" + inline(bold || bold2, colors) + "</b>"
-    else if (strike) html += "<s>" + inline(strike, colors) + "</s>"
-    else html += "<i>" + inline(italic || italic2, colors) + "</i>"
-    text = text.slice(match.index + all.length)
+      const label = link.includes("://")
+        ? plain(link, map, from + 1)
+        : inline(link, colors, map, from + 1)
+      html += anchor(url, label, colors)
+    } else if (bold || bold2)
+      html += "<b>" + inline(bold || bold2, colors, map, from + 2) + "</b>"
+    else if (strike)
+      html += "<s>" + inline(strike, colors, map, from + 2) + "</s>"
+    else
+      html += "<i>" + inline(italic || italic2, colors, map, from + 1) + "</i>"
+    before = all[used - 1]
+    text = text.slice(match.index + used)
+    at = from + used
   }
-  return html + escapeHtml(text)
+  return html + plain(text, map, at)
 }
 
 // Text.linkAt() gives the address back as it's written here, so it's encoded to
@@ -114,31 +141,64 @@ function colored(html, colors) {
 
 const rulePattern = /^ {0,3}([-*_])( *\1){2,} *$/
 
-function renderLine(line, colors) {
+function renderLine(line, colors, map) {
   let match
-  if (rulePattern.test(line)) return "─".repeat(24)
-  if ((match = /^ {0,3}(#{1,6})\s+(.*?)(\s+#+)?\s*$/.exec(line))) {
+  if (rulePattern.test(line)) {
+    if (map) for (let i = 0; i < 24; i++) map.push(Math.min(i, line.length))
+    return "─".repeat(24)
+  }
+  if ((match = /^( {0,3}(#{1,6})\s+)(.*?)(\s+#+)?\s*$/.exec(line))) {
     // Font size 3 is the normal one, 4 is 1.2 times it and 5 is 1.5 times.
-    const size = Math.max(3, 6 - match[1].length)
-    const title = "<b>" + inline(match[2], colors) + "</b>"
+    const size = Math.max(3, 6 - match[2].length)
+    const title =
+      "<b>" + inline(match[3], colors, map, match[1].length) + "</b>"
     return '<font size="' + size + '">' + colored(title, colors) + "</font>"
   }
 
   if ((match = /^(\s*)[-*+]\s+\[([ xX])\]\s+/.exec(line))) {
     const done = match[2] !== " "
-    const box = colored(done ? "\u{F0135}" : "\u{F0131}", colors)
-    const body = inline(line.slice(match[0].length), colors)
-    return indent(match[1]) + box + " " + (done ? "<s>" + body + "</s>" : body)
+    const box = done ? "\u{F0135}" : "\u{F0131}"
+    const start = marked(match, box, colors, map)
+    const body = inline(
+      line.slice(match[0].length),
+      colors,
+      map,
+      match[0].length,
+    )
+    return start + (done ? "<s>" + body + "</s>" : body)
   }
   let prefix = ""
-  let rest = line
-  if ((match = /^(\s*)[-*+]\s+/.exec(rest))) {
-    prefix = indent(match[1]) + colored("•", colors) + " "
-    rest = rest.slice(match[0].length)
+  let at = 0
+  if ((match = /^(\s*)[-*+]\s+/.exec(line))) {
+    prefix = marked(match, "•", colors, map)
+    at = match[0].length
   }
   // A leading space would be dropped, so keep it as a fixed one.
-  const lead = /^\s*/.exec(rest)[0]
-  return prefix + indent(lead) + inline(rest.slice(lead.length), colors)
+  const lead = /^\s*/.exec(line.slice(at))[0]
+  plain(lead, map, at)
+  at += lead.length
+  return prefix + indent(lead) + inline(line.slice(at), colors, map, at)
+}
+
+// The start of a list item, with a symbol in place of its mark.
+function marked(match, symbol, colors, map) {
+  const space = match[1]
+  plain(space, map, 0)
+  if (map) {
+    for (let i = 0; i < symbol.length; i++) map.push(space.length)
+    map.push(match[0].length - 1)
+  }
+  return indent(space) + colored(symbol, colors) + " "
+}
+
+// The column in the source of every character in a line's preview, and of the
+// end of the line.
+function seenColumns(line, isCode) {
+  const map = []
+  const marks = isCode ? "" : quoteMarks(line)
+  if (isCode) plain(line, map, 0)
+  else renderLine(line.slice(marks.length), { accent: "", shade: "" }, map)
+  return map.map((column) => column + marks.length).concat(line.length)
 }
 
 // The marks a quoted line starts with, one ">" for each quote it's inside.
@@ -460,8 +520,8 @@ function closesFence(line, fence) {
 }
 
 // One preview per line: its HTML, how many quotes it's inside, for the bars
-// drawn beside it, and whether it's part of a code block. The
-// fences around a block are its empty edges, the first naming its language.
+// drawn beside it, and whether it's part of a code block. The fences around a
+// block are its empty edges, the first naming its language and the last line.
 // A fence that is never closed is plain text, so starting one doesn't turn the
 // rest of the note into code.
 function render(lines, colors) {
@@ -484,6 +544,7 @@ function render(lines, colors) {
           quote: 0,
           code: true,
           language: mark[3].trim(),
+          end: end,
         })
         while (++i < end)
           previews.push({ html: sourceLine(lines[i]), quote: 0, code: true })

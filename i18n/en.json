@@ -3,6 +3,7 @@
   "new": "New note",
   "placeholder": "Write a note…",
   "empty": "Empty note",
+  "copied": "Copied",
   "trash": "Move to trash",
   "error.read": "Couldn't open that note",
   "error.save": "Couldn't save this note",

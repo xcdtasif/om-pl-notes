@@ -317,6 +317,7 @@ Item {
       flickable: scroll
       rightPadding: root.gap
       placeholderText: root.strings.t("placeholder")
+      copiedText: root.strings.t("copied")
 
       // Close the panel, which would otherwise stay in front of the browser.
       onLinkFollowed: function(url) {
