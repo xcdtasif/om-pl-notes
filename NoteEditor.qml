@@ -26,12 +26,22 @@ TextArea {
   tabStopDistance: metrics.advanceWidth("0") * 2
   // Blinks slower than the default cursor, 0.6 seconds on and 0.6 off, and
   // starts over when it moves so it can be seen while typing.
-  cursorDelegate: Rectangle {
+  cursorDelegate: Item {
     id: cursor
     property bool lit: true
-    visible: root.cursorVisible && lit
-    width: 1
-    color: root.color
+
+    // Qt leaves the cursor behind when the text moves sideways because the line
+    // numbers gained or lost a digit, so make up the difference.
+    Rectangle {
+      x: {
+        var movedBy = [root.leftPadding, root.cursorRectangle]
+        return root.positionToRectangle(root.cursorPosition).x - cursor.x
+      }
+      visible: root.cursorVisible && cursor.lit
+      width: 1
+      height: cursor.height
+      color: root.color
+    }
 
     Timer {
       id: blink
