@@ -20,6 +20,9 @@ Item {
 
   signal closeRequested()
 
+  // The space beside the divider, the same as the panel leaves around it all.
+  readonly property int gap: Style.spacing.popupPadding
+
   readonly property string folder: Quickshell.env("HOME") + "/Documents/notes"
 
   property var notes: []        // { name, time, title }, newest first
@@ -209,7 +212,12 @@ Item {
   Item {
     id: sidebar
     anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
-    width: Math.round(parent.width * 0.32)
+    // About a third, plus what the note would have left over beside its last
+    // whole character, so the text ends right at the panel's padding.
+    width: {
+      const third = Math.round(parent.width * 0.32)
+      return third + Math.floor((parent.width - third - root.gap * 2 - divider.width - noteText.numberGap) % noteText.cell)
+    }
 
     Button {
       id: newButton
@@ -265,7 +273,7 @@ Item {
 
   Rectangle {
     id: divider
-    anchors { left: sidebar.right; top: parent.top; bottom: parent.bottom; leftMargin: Style.space(10) }
+    anchors { left: sidebar.right; top: parent.top; bottom: parent.bottom; leftMargin: root.gap }
     width: 1
     color: Commons.Color.popups.text
     opacity: 0.15
@@ -273,7 +281,8 @@ Item {
 
   Flickable {
     id: scroll
-    anchors { left: divider.right; right: parent.right; top: parent.top; bottom: footer.top; leftMargin: Style.space(10); bottomMargin: Style.space(6) }
+    // Reaches over the panel's padding, which leaves room for the scroll bar.
+    anchors { left: divider.right; right: parent.right; top: parent.top; bottom: footer.top; leftMargin: root.gap; rightMargin: -root.gap; bottomMargin: Style.space(6) }
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     ScrollBar.vertical: ScrollBar {}
@@ -286,6 +295,7 @@ Item {
     NoteEditor {
       id: noteText
       flickable: scroll
+      rightPadding: root.gap
       placeholderText: root.strings.t("placeholder")
 
       // Close the panel, which would otherwise stay in front of the browser.

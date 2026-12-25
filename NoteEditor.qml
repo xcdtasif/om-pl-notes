@@ -16,7 +16,7 @@ TextArea {
   selectByMouse: true
   background: null
   padding: Style.space(4)
-  leftPadding: gutter + Style.space(12)
+  leftPadding: gutter + numberGap
   placeholderTextColor: Qt.alpha(Commons.Color.popups.text, 0.5)
   color: Commons.Color.popups.text
   selectionColor: Style.selectionFillFor(Commons.Color.popups.text, Commons.Color.accent)
@@ -86,6 +86,7 @@ TextArea {
   readonly property color shade: Qt.alpha(Commons.Color.popups.text, 0.1)
   readonly property int firstSourceLine: lineCountOf(text.slice(0, selectionStart)) - 1
   readonly property int lastSourceLine: lineCountOf(text.slice(0, selectionEnd)) - 1
+  readonly property real numberGap: Style.space(12)
   readonly property real gutter: metrics.advanceWidth("0") * String(lines.length).length
   readonly property real textWidth: width - leftPadding - rightPadding
 
