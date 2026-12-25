@@ -3,7 +3,7 @@
 A bar widget for the Omarchy shell for writing notes, with a live Markdown
 preview:
 
-![The notes panel, with a list of notes and one open](assets/panel.png)
+<img src="assets/panel.png" width="620" alt="The notes panel, with a list of notes and one open">
 
 Click the icon to open the panel and type; notes save themselves.
 
