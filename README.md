@@ -3,7 +3,7 @@
 A bar widget for the Omarchy shell for writing notes, with a live Markdown
 preview:
 
-<img src="assets/panel.png" width="620" alt="The notes panel, with a list of notes and one open">
+<img src="preview.png" width="620" alt="The notes panel, with a list of notes and one open">
 
 Click the icon to open the panel and type; notes save themselves.
 
@@ -59,6 +59,12 @@ other apps show them as plain text.
 | `Alt+Enter` `Ctrl+Click`        | Open the link                                          |
 | `Ctrl+Click`                    | Copy inline code                                       |
 | `Ctrl+C` `Ctrl+X`               | With nothing selected, copy / cut the line             |
+
+## Requirements
+
+Everything the plugin runs comes with Omarchy: `gio` moves notes to the trash,
+`xdg-open` opens links, and `bash` with the usual command-line tools lists the
+notes. The plugin makes no network connections.
 
 ## Install
 
@@ -124,3 +130,7 @@ npx --yes prettier@3.10.3 --write .
 
 Use `--check` instead of `--write` to list unformatted files without changing
 them.
+
+## License
+
+[MIT](LICENSE)
