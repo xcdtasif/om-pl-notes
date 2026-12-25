@@ -22,7 +22,6 @@ links, code, **bold**, _italic_ and ~~strikethrough~~. Code blocks are
 shaded. Click a task's box to tick it.
 
 To copy a code block, click its language, or the icon there if it has none.
-`Ctrl+Click` copies inline code.
 
 Images, tables, wiki links and links to files are shown as they're written.
 
@@ -32,8 +31,7 @@ and `<`, `'`, `*`, `_`, `~` and `=` go around it instead.
 Pressing Enter after ` ``` ` adds the closing one.
 
 Enter in a list, a task list or a quote starts the next item. On an empty item,
-Enter or Backspace moves it out a level, or ends the list. `Shift+Enter` starts a
-plain line instead.
+Enter or Backspace moves it out a level, or ends the list.
 
 Lists can be numbered `1.`, `a.` or `i.`, also with capitals or `)`, and nested
 ones can be of another kind. To change the kind of a list, type `a.` and a space
@@ -41,24 +39,10 @@ in an empty item. The numbers, letters and numerals follow when you add, delete,
 move or indent an item. Letters and Roman numerals aren't part of Markdown, so
 other apps show them as plain text.
 
-## Keybindings
+## Shortcuts
 
-| Key                             | Action                                                 |
-| ------------------------------- | ------------------------------------------------------ |
-| `Ctrl+N`                        | New note                                               |
-| `Ctrl+Alt+Up` `Ctrl+Alt+Down`   | Previous / next note                                   |
-| `Ctrl+D`                        | Move the note to the trash                             |
-| `Esc`                           | Clear the selection, or close                          |
-| `Alt+Up` `Alt+Down`             | Move line up / down                                    |
-| `Shift+Alt+Up` `Shift+Alt+Down` | Copy line up / down                                    |
-| `Ctrl+Shift+K`                  | Delete line                                            |
-| `Ctrl+Enter` `Ctrl+Shift+Enter` | Insert line below / above                              |
-| `Ctrl+L`                        | Select line                                            |
-| `Ctrl+]` `Ctrl+[`               | Indent / outdent (or `Tab` `Shift+Tab` on a selection) |
-| `Tab`                           | Insert two spaces, or indent a list item               |
-| `Alt+Enter` `Ctrl+Click`        | Open the link                                          |
-| `Ctrl+Click`                    | Copy inline code                                       |
-| `Ctrl+C` `Ctrl+X`               | With nothing selected, copy / cut the line             |
+Press `Ctrl+/`, or click the keyboard icon, to see all the shortcuts, including
+the ones for searching notes and editing lines.
 
 ## Requirements
 

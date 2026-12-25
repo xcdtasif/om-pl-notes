@@ -8,13 +8,15 @@ import qs.Commons as Commons
 import "Markdown.js" as Markdown
 
 // The text area, with line numbers, a Markdown preview of every line but the
-// one being edited, and VS Code's line-editing keys.
+// one being edited, and keys for editing whole lines.
 TextArea {
   id: root
 
   textFormat: TextEdit.PlainText
   wrapMode: TextEdit.Wrap
   selectByMouse: true
+  // A match stays selected while the keyboard is in the find box.
+  persistentSelection: true
   background: null
   padding: Style.space(4)
   leftPadding: gutter + numberGap
@@ -317,6 +319,23 @@ TextArea {
     if (top - topPadding < flickable.contentY) scrollTo(top - topPadding)
     else if (bottom + bottomPadding > flickable.contentY + flickable.height)
       scrollTo(bottom + bottomPadding - flickable.height)
+  }
+
+  // Where the text has `query`, ignoring case, as { start, end } positions.
+  function matchesOf(query) {
+    var found = []
+    if (!query) return found
+    const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi")
+    const source = text
+    for (let match; (match = pattern.exec(source));) found.push({ start: match.index, end: pattern.lastIndex })
+    return found
+  }
+
+  // Selects a match and brings it into view, also when it was selected already.
+  function showMatch(match) {
+    select(match.start, match.end)
+    shownPosition = -1
+    Qt.callLater(showCursor)
   }
 
   // Only the lines on screen have a number and a preview. Each item keeps its
