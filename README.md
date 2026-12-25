@@ -22,7 +22,7 @@ links, code, **bold**, _italic_ and ~~strikethrough~~. Code blocks are
 shaded. Click a task's box to tick it.
 
 To copy a code block, click its language, or the icon there if it has none.
-`Ctrl+click` copies inline code.
+`Ctrl+Click` copies inline code.
 
 Images, tables, wiki links and links to files are shown as they're written.
 
@@ -56,8 +56,8 @@ other apps show them as plain text.
 | `Ctrl+L`                        | Select line                                            |
 | `Ctrl+]` `Ctrl+[`               | Indent / outdent (or `Tab` `Shift+Tab` on a selection) |
 | `Tab`                           | Insert two spaces, or indent a list item               |
-| `Alt+Return` `Ctrl+click`       | Open the link                                          |
-| `Ctrl+click`                    | Copy inline code                                       |
+| `Alt+Enter` `Ctrl+Click`        | Open the link                                          |
+| `Ctrl+Click`                    | Copy inline code                                       |
 | `Ctrl+C` `Ctrl+X`               | With nothing selected, copy / cut the line             |
 
 ## Install
