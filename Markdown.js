@@ -112,9 +112,11 @@ function colored(html, colors) {
   return '<font color="' + colors.accent + '">' + html + "</font>"
 }
 
+const rulePattern = /^ {0,3}([-*_])( *\1){2,} *$/
+
 function renderLine(line, colors) {
   let match
-  if (/^ {0,3}([-*_])( *\1){2,} *$/.test(line)) return "─".repeat(24)
+  if (rulePattern.test(line)) return "─".repeat(24)
   if ((match = /^ {0,3}(#{1,6})\s+(.*?)(\s+#+)?\s*$/.exec(line))) {
     // Font size 3 is the normal one, 4 is 1.2 times it and 5 is 1.5 times.
     const size = Math.max(3, 6 - match[1].length)
@@ -143,6 +145,285 @@ function renderLine(line, colors) {
 function quoteMarks(line) {
   const match = /^(?:\s*>)+\s?/.exec(line)
   return match ? match[0] : ""
+}
+
+// A bullet, or a number, letter or Roman numeral, and the box of a task.
+const itemPattern =
+  /^(\s*)(?:([-*+])|(\d{1,9}|[a-z]{1,7}|[A-Z]{1,7})([.)]))(\s+)(\[[ xX]\](?:\s+|$))?/
+
+const romanTens = ["", "x", "xx", "xxx"]
+const romanOnes = ["", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix"]
+
+function romanFor(value) {
+  return value < 40
+    ? romanTens[Math.floor(value / 10)] + romanOnes[value % 10]
+    : ""
+}
+
+const romanValues = new Map()
+for (let value = 1; value < 40; value++) romanValues.set(romanFor(value), value)
+
+// The kind of label an ordered item has, "1", "a" or "i", and the number it
+// stands for, or null if it's just a word. A letter that is also a Roman numeral
+// is what the item before it is; the first of a list is Roman only for "i".
+function orderOf(label, before) {
+  if (/^\d/.test(label)) return { kind: "1", value: Number(label) }
+  const lower = label.toLowerCase()
+  const upper = label !== lower
+  const letter = lower.length === 1 ? lower.charCodeAt(0) - 96 : 0
+  const roman = romanValues.get(lower)
+  const follows = before && before.upper === upper ? before.kind : ""
+  const isRoman =
+    roman && (!letter || (follows ? follows === "i" : lower === "i"))
+  if (isRoman) return { kind: "i", upper: upper, value: roman }
+  return letter ? { kind: "a", upper: upper, value: letter } : null
+}
+
+function labelFor(order) {
+  if (order.kind === "1") return String(order.value)
+  let label = romanFor(order.value)
+  if (order.kind === "a")
+    label = order.value <= 26 ? String.fromCharCode(96 + order.value) : ""
+  return order.upper ? label.toUpperCase() : label
+}
+
+function listItem(line) {
+  if (rulePattern.test(line)) return null
+  const quote = quoteMarks(line)
+  const match = itemPattern.exec(line.slice(quote.length))
+  if (!match) return null
+  const [all, space, bullet, label, dot, gap, box] = match
+  if (label && !orderOf(label)) return null
+  const mark = bullet || label + dot
+  return {
+    quote: quote,
+    space: space,
+    width: space.replace(/\t/g, "  ").length,
+    bullet: bullet || "",
+    label: label || "",
+    dot: dot || "",
+    box: box ? "[ ] " : "",
+    mark: mark,
+    length: quote.length + all.length,
+    rest: line.slice(quote.length + space.length + mark.length),
+  }
+}
+
+// The list or quote mark a line starts with, or null. `length` is how much of
+// the line it takes, `next` starts the line after it, before renumber(), and
+// `ended` is the line's start one level further out, or without its mark.
+function lineMark(line) {
+  const item = listItem(line)
+  if (!item) {
+    const quote = quoteMarks(line)
+    if (!quote) return null
+    return { length: quote.length, next: quote.replace(/\s*$/, " "), ended: "" }
+  }
+  const mark = item.mark + " " + item.box
+  const outer = item.space.replace(/^(\t| {1,2})/, "")
+  return {
+    length: item.length,
+    next: item.quote + item.space + mark,
+    ended: item.quote + (item.space ? outer + mark : ""),
+  }
+}
+
+// Whether a list goes on through a line: an item, or indented text.
+function inList(line) {
+  return line !== undefined && (/^\s+\S/.test(line) || !!listItem(line))
+}
+
+// Leaves the levels deeper than an item, and takes out and returns the last
+// item at its own level, if there's one.
+function levelBefore(levels, item) {
+  if (levels.length && levels[0].quote !== item.quote) levels.length = 0
+  while (levels.length && levels[levels.length - 1].width > item.width)
+    levels.pop()
+  const top = levels[levels.length - 1]
+  return top && top.width === item.width ? levels.pop() : null
+}
+
+function sameOrder(one, other) {
+  return (
+    !!one &&
+    !!one.order &&
+    !!other.order &&
+    one.dot === other.dot &&
+    one.order.kind === other.order.kind &&
+    one.order.upper === other.order.upper
+  )
+}
+
+// Numbers the list around the lines from `first` to `last` again, after those
+// were added or moved to another level: they take the kind of mark used at
+// their level, or start at 1 if they're the first there. Changes `lines`, and
+// returns false if there's no next label, as after "z".
+function renumber(lines, first, last) {
+  let start = first
+  while (inList(lines[start - 1])) start--
+  let levels = []
+  // The last numbered level at each depth, for the next list nested as deep.
+  let nested = {}
+  for (let i = start; i <= last || inList(lines[i]); i++) {
+    const item = listItem(lines[i])
+    if (!item) {
+      if (!inList(lines[i])) {
+        levels = []
+        nested = {}
+      }
+      continue
+    }
+    const before = levelBefore(levels, item)
+    const depth = item.quote + item.width
+    const moved = i >= first && i <= last
+    const level = {
+      quote: item.quote,
+      width: item.width,
+      bullet: item.bullet,
+      dot: item.dot,
+    }
+    level.order = item.label
+      ? orderOf(item.label, before && before.order)
+      : null
+    const like = before || (level.order && nested[depth])
+    if (moved && like) {
+      level.bullet = like.bullet
+      level.dot = like.dot
+      level.order = like.order && Object.assign({}, like.order)
+    }
+    if (level.order) nested[depth] = level
+    if (level.order) {
+      if (sameOrder(before, level)) level.order.value = before.order.value + 1
+      else if (moved) level.order.value = 1
+      const label = labelFor(level.order)
+      if (!label && moved) return false
+      if (label)
+        lines[i] = item.quote + item.space + label + level.dot + item.rest
+    } else {
+      lines[i] = item.quote + item.space + level.bullet + item.rest
+    }
+    levels.push(level)
+  }
+  return true
+}
+
+// The first and last line of the lists that reach the lines from `first` to
+// `last`, or those lines themselves.
+function listsAround(lines, first, last) {
+  while (inList(lines[first - 1])) first--
+  while (inList(lines[last + 1])) last++
+  return { first: first, last: last }
+}
+
+// The numbered items that count on from each other, in the lines of `range`:
+// for each such run its line numbers, its items and the order of each.
+// `orderAt(i)` is a line's order if it's already known, as "i" alone could be a
+// letter or a numeral.
+function numberedRuns(lines, range, orderAt) {
+  const runs = []
+  let levels = []
+  for (let i = range.first; i <= range.last; i++) {
+    const item = listItem(lines[i])
+    if (!item) {
+      if (!inList(lines[i])) levels = []
+      continue
+    }
+    const before = levelBefore(levels, item)
+    const level = { quote: item.quote, width: item.width, dot: item.dot }
+    level.order = item.label
+      ? orderAt(i) || orderOf(item.label, before && before.order)
+      : null
+    if (level.order) {
+      level.run = sameOrder(before, level)
+        ? before.run
+        : { at: [], items: [], orders: [] }
+      if (!level.run.at.length) runs.push(level.run)
+      level.run.at.push(i)
+      level.run.items.push(item)
+      level.run.orders.push(level.order)
+    }
+    levels.push(level)
+  }
+  return runs
+}
+
+// Numbers the lists again after whole lines were removed, moved or copied.
+// `origin` has the index in `old` each of `lines` came from, `isMoved(i)` tells
+// the ones that were moved or copied, and only lists that reach the lines from
+// `first` to `last` are changed. A list starts where it did, also without its
+// first item, and one that was split keeps its numbers. Returns the new lines.
+function renumberFrom(old, lines, origin, isMoved, first, last) {
+  const range = listsAround(lines, first, last)
+  const origins = origin.slice(range.first, range.last + 1)
+  const before = listsAround(old, Math.min(...origins), Math.max(...origins))
+  const stayed = new Set(origin.filter((from, i) => !isMoved(i)))
+  const known = {}
+  for (const run of numberedRuns(old, before, () => null)) {
+    const top = run.at.find((i) => stayed.has(i))
+    run.at.forEach((from, n) => {
+      const order = run.orders[n]
+      const start = from === top ? run.orders[0].value : order.value
+      known[from] = { order: order, start: start }
+    })
+  }
+  const orderAt = (i) => (known[origin[i]] ? known[origin[i]].order : null)
+  const changed = lines.slice()
+  for (const run of numberedRuns(lines, range, orderAt)) {
+    const stays = run.at.find((i) => !isMoved(i) && known[origin[i]])
+    const start =
+      stays === undefined ? run.orders[0].value : known[origin[stays]].start
+    run.at.forEach((i, n) => {
+      const item = run.items[n]
+      const label = labelFor(
+        Object.assign({}, run.orders[n], { value: start + n }),
+      )
+      if (label)
+        changed[i] = item.quote + item.space + label + item.dot + item.rest
+    })
+  }
+  return changed
+}
+
+// The lines after another number, letter or numeral was typed in the empty item
+// at `index`: it takes the place of the mark, and the items the item counts on
+// with take the same kind. Null if it isn't one, or for a list too long for it.
+function retypeList(lines, index) {
+  const item = listItem(lines[index])
+  if (!item || item.box) return null
+  const typed = lines[index].slice(item.length) + " "
+  const mark = listItem(typed)
+  if (!mark || !mark.label || mark.length !== typed.length) return null
+  if (mark.space || mark.quote) return null
+
+  const changed = lines.slice()
+  const run = numberedRuns(
+    lines,
+    listsAround(lines, index, index),
+    () => null,
+  ).find((run) => run.at.includes(index))
+  const place = run ? run.at.indexOf(index) : 0
+  if (!place) changed[index] = item.quote + item.space + typed
+  if (!run) return changed
+
+  // A letter that is also a numeral is the one that fits its place.
+  const value = run.orders[0].value + place
+  const upper = mark.label !== mark.label.toLowerCase()
+  const order =
+    ["a", "i"]
+      .map((kind) => orderOf(mark.label, { kind: kind, upper: upper }))
+      .find((order) => order.value === value) || orderOf(mark.label)
+  const old = run.orders[0]
+  const same = order.kind === old.kind && order.upper === old.upper
+  if (place && same && mark.dot === item.dot) return null
+  const start = place ? run.orders[0].value : order.value
+  for (let n = 0; n < run.at.length; n++) {
+    const label = labelFor(Object.assign({}, order, { value: start + n }))
+    if (!label) return null
+    const { quote, space, rest } = run.items[n]
+    const text = run.at[n] === index ? " " : rest
+    changed[run.at[n]] = quote + space + label + mark.dot + text
+  }
+  return changed
 }
 
 // Where a task line's box is: the index of the mark between its brackets, and
@@ -215,7 +496,11 @@ function render(lines, colors) {
     if (!preview) {
       const marks = quoteMarks(line)
       const html = renderLine(line.slice(marks.length), colors)
-      preview = { html: html, quote: marks.split(">").length - 1, code: false }
+      preview = {
+        html: html,
+        quote: marks.split(">").length - 1,
+        code: false,
+      }
     }
     rendered.set(line, preview)
     previews.push(preview)

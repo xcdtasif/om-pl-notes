@@ -23,7 +23,7 @@ TextArea {
   selectedTextColor: Commons.Color.popups.text
   font.family: Style.font.family
   font.pixelSize: Style.font.body
-  tabStopDistance: metrics.advanceWidth("0") * 2
+  tabStopDistance: cell * 2
   // Blinks slower than the default cursor, 0.6 seconds on and 0.6 off, and
   // starts over when it moves so it can be seen while typing.
   cursorDelegate: Item {
@@ -87,7 +87,7 @@ TextArea {
   readonly property int firstSourceLine: lineCountOf(text.slice(0, selectionStart)) - 1
   readonly property int lastSourceLine: lineCountOf(text.slice(0, selectionEnd)) - 1
   readonly property real numberGap: Style.space(12)
-  readonly property real gutter: metrics.advanceWidth("0") * String(lines.length).length
+  readonly property real gutter: cell * String(lines.length).length
   readonly property real textWidth: width - leftPadding - rightPadding
 
   // Both lists end with the bottom of the last line.
@@ -160,7 +160,12 @@ TextArea {
   property var knownHeights: new Map()
   property string knownFor: ""
 
-  readonly property real cell: metrics.advanceWidth("0")
+  // The width of a character. advanceWidth() is a call, which a binding doesn't
+  // follow, so read the font for it to be measured again when that changes.
+  readonly property real cell: {
+    var measured = metrics.font
+    return metrics.advanceWidth("0")
+  }
   // Up to the last whole character that fits, where a full row of text ends.
   readonly property real shadeWidth: Math.floor(textWidth / cell) * cell
 
@@ -469,37 +474,88 @@ TextArea {
     select(...edit.after)
   }
 
-  function moveLines(direction) {
-    var lines = selectedLines()
-    var block = text.slice(lines.start, lines.end)
-    var from = anchor(), to = cursorPosition
-    if (direction < 0) {
-      if (lines.start === 0) return
-      const above = lineStart(lines.start - 1)
-      const up = lines.start - above
-      replace(above, lines.end, block + "\n" + text.slice(above, lines.start - 1), from - up, to - up)
-    } else {
-      if (lines.end === length) return
-      const below = lineEnd(lines.end + 1)
-      const down = below - lines.end
-      replace(lines.start, below, text.slice(lines.end + 1, below) + "\n" + block,
-              Math.min(from + down, length), Math.min(to + down, length))
+  // The first and last selected line.
+  function selectedRange() {
+    var range = selectedLines()
+    return { first: lineCountOf(text.slice(0, range.start)) - 1,
+             last: lineCountOf(text.slice(0, range.end)) - 1 }
+  }
+
+  // The lines, with those in code blocks empty, as they hold no lists.
+  function linesOutsideCode() {
+    var shown = previews
+    return lines.map(function(line, i) { return shown[i].code ? "" : line })
+  }
+
+  // Changes the text to `changed` with its lists numbered again. The two
+  // positions are given as a line of `changed` and a column in it.
+  function setLinesNumbered(changed, origin, isMoved, first, last, from, to) {
+    var old = linesOutsideCode(), source = lines
+    var open = changed.map(function(line, i) { return old[origin[i]] === source[origin[i]] ? line : "" })
+    var numbered = Markdown.renumberFrom(old, open, origin, isMoved, first, last)
+    var result = changed.map(function(line, i) { return numbered[i] === open[i] ? line : numbered[i] })
+    var place = function(spot) {
+      if (spot.line >= result.length) return result.join("\n").length
+      const grown = result[spot.line].length - changed[spot.line].length
+      return positionIn(result, spot.line, spot.column ? Math.max(0, spot.column + grown) : 0)
     }
+    setLines(result, place(from), place(to))
+  }
+
+  function spotOf(position) {
+    return { line: lineCountOf(text.slice(0, position)) - 1, column: position - lineStart(position) }
+  }
+
+  function moveLines(direction) {
+    var range = selectedRange(), first = range.first, last = range.last
+    if (direction < 0 ? first === 0 : last === lines.length - 1) return
+    var changed = lines.slice()
+    var origin = changed.map(function(line, i) { return i })
+    for (const list of [changed, origin]) list.splice(first + direction, 0, ...list.splice(first, last - first + 1))
+    var from = spotOf(anchor()), to = spotOf(cursorPosition)
+    from.line += direction
+    to.line += direction
+    setLinesNumbered(changed, origin, function(i) { return i >= first + direction && i <= last + direction },
+                     Math.min(first, first + direction), Math.max(last, last + direction), from, to)
   }
 
   function copyLines(direction) {
-    var lines = selectedLines()
-    var block = text.slice(lines.start, lines.end)
-    var shift = direction > 0 ? block.length + 1 : 0
-    var from = anchor() + shift, to = cursorPosition + shift
-    insert(lines.end, "\n" + block)
-    select(from, to)
+    var range = selectedRange(), first = range.first, last = range.last
+    var count = last - first + 1
+    var changed = lines.slice()
+    var origin = changed.map(function(line, i) { return i })
+    for (const list of [changed, origin]) list.splice(last + 1, 0, ...list.slice(first, last + 1))
+    var from = spotOf(anchor()), to = spotOf(cursorPosition)
+    if (direction > 0) { from.line += count; to.line += count }
+    setLinesNumbered(changed, origin, function(i) { return i > last && i <= last + count }, first, last + count, from, to)
+  }
+
+  // Removes text that may reach over several lines.
+  function removeText(start, end) {
+    var top = spotOf(start), bottom = spotOf(end)
+    if (top.line === bottom.line) { remove(start, end); return }
+    var changed = lines.slice()
+    var origin = changed.map(function(line, i) { return i })
+    var count = bottom.line - top.line + 1
+    changed.splice(top.line, count, lines[top.line].slice(0, top.column) + lines[bottom.line].slice(bottom.column))
+    origin.splice(top.line, count, top.column ? top.line : bottom.line)
+    setLinesNumbered(changed, origin, function() { return false }, top.line, top.line, top, top)
   }
 
   function deleteLines() {
     var lines = selectedLines()
-    if (lines.end < length) remove(lines.start, lines.end + 1)
-    else remove(Math.max(0, lines.start - 1), lines.end)
+    if (lines.end < length) removeText(lines.start, lines.end + 1)
+    else removeText(Math.max(0, lines.start - 1), lines.end)
+  }
+
+  // Backspace and Delete, where they take out a line break.
+  function removeBreak(direction) {
+    var start = selectionStart, end = selectionEnd
+    if (start === end && direction < 0) start = Math.max(0, start - 1)
+    else if (start === end) end = Math.min(length, end + 1)
+    if (text.slice(start, end).indexOf("\n") < 0) return false
+    removeText(start, end)
+    return true
   }
 
   function insertLine(direction) {
@@ -514,16 +570,45 @@ TextArea {
     select(lines.start, Math.min(lines.end + 1, length))
   }
 
+  // Changes the text to these lines, as one step to undo.
+  function setLines(changed, newAnchor, newCursor) {
+    var old = text, now = changed.join("\n")
+    if (old === now) { select(newAnchor, newCursor); return }
+    var start = 0, end = old.length, tail = now.length
+    while (start < end && start < tail && old[start] === now[start]) start++
+    while (end > start && tail > start && old[end - 1] === now[tail - 1]) { end--; tail-- }
+    // Qt joins inserts next to each other into one undo step, but not replaces.
+    if (start === end && end < old.length) { end++; tail++ }
+    else if (start === end && start > 0) start--
+    if (start < end && start < tail) {
+      replace(start, end, now.slice(start, tail), newAnchor, newCursor)
+      return
+    }
+    if (start < end) remove(start, end)
+    else insert(start, now.slice(start, tail))
+    select(newAnchor, newCursor)
+  }
+
+  function positionIn(lines, line, column) {
+    return lines.slice(0, line).join("\n").length + (line > 0 ? 1 : 0) + column
+  }
+
   function indentLines(direction) {
-    var lines = selectedLines()
-    var block = text.slice(lines.start, lines.end)
-    var changed = direction > 0 ? block.replace(/^(?=.)/gm, indent) : block.replace(/^(\t| {1,2})/gm, "")
-    if (changed === block) return
+    var range = selectedLines()
+    var first = selectedRange().first, last = selectedRange().last
+    var changed = lines.slice()
+    for (let line = first; line <= last; line++) {
+      if (direction < 0) changed[line] = changed[line].replace(/^(\t| {1,2})/, "")
+      else if (changed[line]) changed[line] = indent + changed[line]
+    }
+    if (changed.join("\n") === text) return
+    if (!previews[first].code) Markdown.renumber(changed, first, last)
     if (selectionStart === selectionEnd) {
-      const cursor = Math.max(lines.start, cursorPosition + changed.length - block.length)
-      replace(lines.start, lines.end, changed, cursor, cursor)
+      const column = Math.max(0, cursorPosition - range.end + changed[first].length)
+      const cursor = positionIn(changed, first, column)
+      setLines(changed, cursor, cursor)
     } else {
-      replace(lines.start, lines.end, changed, lines.start, lines.start + changed.length)
+      setLines(changed, positionIn(changed, first, 0), positionIn(changed, last, changed[last].length))
     }
   }
 
@@ -532,12 +617,9 @@ TextArea {
     var selected = selectionStart !== selectionEnd
     var cursor = cursorPosition
     if (!selected) selectLines()
-    if (cutting) {
-      cut()
-    } else {
-      copy()
-      if (!selected) select(cursor, cursor)
-    }
+    copy()
+    if (cutting) removeText(selectionStart, selectionEnd)
+    else if (!selected) select(cursor, cursor)
   }
 
   // Typing an opening mark over a selection puts it in a pair and keeps it
@@ -587,6 +669,54 @@ TextArea {
     return true
   }
 
+  // The current line's list or quote mark, unless it's in a code block or the
+  // cursor is before the end of the mark.
+  function currentMark() {
+    if (selectionStart !== selectionEnd || previews[firstSourceLine].code) return null
+    var mark = Markdown.lineMark(lines[firstSourceLine])
+    return mark && cursorPosition - lineStart(cursorPosition) >= mark.length ? mark : null
+  }
+
+  // Enter in a list or a quote goes on with it, and on an empty item leaves it.
+  function continueList() {
+    var mark = currentMark()
+    if (!mark) return false
+    var line = firstSourceLine, source = lines[line]
+    if (!source.slice(mark.length).trim()) return leaveList()
+    var column = cursorPosition - lineStart(cursorPosition)
+    var changed = lines.slice()
+    changed.splice(line, 1, source.slice(0, column), mark.next + source.slice(column))
+    if (!Markdown.renumber(changed, line + 1, line + 1)) return false
+    var cursor = positionIn(changed, line + 1, Markdown.lineMark(changed[line + 1]).length)
+    setLines(changed, cursor, cursor)
+    return true
+  }
+
+  // Typing "a. " in an empty item changes the kind of its list.
+  function retypeMark() {
+    var line = firstSourceLine
+    if (!currentMark() || cursorPosition !== lineEnd(cursorPosition)) return false
+    var changed = Markdown.retypeList(lines, line)
+    if (!changed) return false
+    var cursor = positionIn(changed, line, changed[line].length)
+    setLines(changed, cursor, cursor)
+    return true
+  }
+
+  // Backspace right after the mark, or Enter on an empty item, moves a nested
+  // item out a level and takes the mark off any other.
+  function leaveList() {
+    var mark = currentMark()
+    if (!mark || cursorPosition - lineStart(cursorPosition) !== mark.length) return false
+    var line = firstSourceLine
+    var changed = lines.slice()
+    changed[line] = mark.ended + lines[line].slice(mark.length)
+    if (Markdown.listItem(changed[line])) Markdown.renumber(changed, line, line)
+    var cursor = positionIn(changed, line, changed[line].length - (lines[line].length - mark.length))
+    setLines(changed, cursor, cursor)
+    return true
+  }
+
   function followLink() {
     var line = lines[lineCountOf(text.slice(0, cursorPosition)) - 1]
     var column = cursorPosition - lineStart(cursorPosition)
@@ -612,18 +742,21 @@ TextArea {
     var up = key === Qt.Key_Up, down = key === Qt.Key_Down
 
     if ((mods === 0 || mods === Qt.ShiftModifier) && event.text.length === 1 && typePair(event.text)) return true
-    if (mods === 0 && key === Qt.Key_Backspace && removePair()) return true
-    if (mods === 0 && enter && closeFence()) return true
+    if (mods === 0 && key === Qt.Key_Space && retypeMark()) return true
+    if (mods === 0 && key === Qt.Key_Backspace && (removePair() || leaveList() || removeBreak(-1))) return true
+    if (mods === 0 && key === Qt.Key_Delete && removeBreak(1)) return true
+    if (mods === 0 && enter && (closeFence() || continueList())) return true
 
     if (mods === Qt.AltModifier && (up || down)) moveLines(up ? -1 : 1)
     else if (mods === (Qt.AltModifier | Qt.ShiftModifier) && (up || down)) copyLines(up ? -1 : 1)
     else if (mods === Qt.ControlModifier && enter) insertLine(1)
+    else if (mods === Qt.ShiftModifier && enter) insert(cursorPosition, "\n")
     else if (mods === Qt.AltModifier && enter) followLink()
     else if (mods === Qt.ControlModifier && key === Qt.Key_L) selectLines()
     else if (mods === Qt.ControlModifier && key === Qt.Key_BracketRight) indentLines(1)
     else if (mods === Qt.ControlModifier && key === Qt.Key_BracketLeft) indentLines(-1)
     else if (mods === 0 && key === Qt.Key_Tab) {
-      if (selectedText.length) indentLines(1)
+      if (selectedText.length || (currentMark() && !Markdown.quoteMarks(lines[firstSourceLine]))) indentLines(1)
       else insert(cursorPosition, indent)
     }
     else if (mods === Qt.ControlModifier && key === Qt.Key_Z) undoEdit()

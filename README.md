@@ -26,6 +26,16 @@ and `<`, `'`, `*`, `_`, `~` and `=` go around it instead.
 
 Pressing Enter after ` ``` ` adds the closing one.
 
+Enter in a list, a task list or a quote starts the next item. On an empty item,
+Enter or Backspace moves it out a level, or ends the list. `Shift+Enter` starts a
+plain line instead.
+
+Lists can be numbered `1.`, `a.` or `i.`, also with capitals or `)`, and nested
+ones can be of another kind. To change the kind of a list, type `a.` and a space
+in an empty item. The numbers, letters and numerals follow when you add, delete,
+move or indent an item. Letters and Roman numerals aren't part of Markdown, so
+other apps show them as plain text.
+
 ## Keybindings
 
 | Key                             | Action                                                 |
@@ -40,7 +50,7 @@ Pressing Enter after ` ``` ` adds the closing one.
 | `Ctrl+Enter` `Ctrl+Shift+Enter` | Insert line below / above                              |
 | `Ctrl+L`                        | Select line                                            |
 | `Ctrl+]` `Ctrl+[`               | Indent / outdent (or `Tab` `Shift+Tab` on a selection) |
-| `Tab`                           | Insert two spaces                                      |
+| `Tab`                           | Insert two spaces, or indent a list item               |
 | `Alt+Return` `Ctrl+click`       | Open the link                                          |
 | `Ctrl+C` `Ctrl+X`               | With nothing selected, copy / cut the line             |
 
