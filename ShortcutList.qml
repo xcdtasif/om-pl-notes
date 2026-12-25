@@ -12,7 +12,6 @@ Rectangle {
 
   required property var strings
   required property real listWidth
-  readonly property alias flickable: scroll
 
   // Each action is a key into strings.
   readonly property var groups: [

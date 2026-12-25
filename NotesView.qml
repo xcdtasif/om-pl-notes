@@ -176,8 +176,7 @@ Item {
     }
     searching = false
     helping = true
-    shortcuts.flickable.contentY = 0
-    shortcuts.forceActiveFocus()
+    shortcuts.item.forceActiveFocus()
   }
 
   // The keys that work wherever the keyboard is in the panel.
@@ -485,19 +484,22 @@ Item {
     }
   }
 
-  ShortcutList {
+  // Only built while it's shown.
+  Loader {
     id: shortcuts
     anchors.fill: scroll
-    listWidth: noteText.leftPadding + noteText.shadeWidth
-    visible: root.helping
-    strings: root.strings
-    Keys.onPressed: function(event) {
-      const step = event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown ? height : Style.space(40)
-      event.accepted = true
-      if (event.key === Qt.Key_Escape) root.toggleHelp()
-      else if (root.handleKey(event)) return
-      else if (event.key === Qt.Key_Up || event.key === Qt.Key_PageUp) scrollBy(-step)
-      else if (event.key === Qt.Key_Down || event.key === Qt.Key_PageDown) scrollBy(step)
+    active: root.helping
+    sourceComponent: ShortcutList {
+      listWidth: noteText.leftPadding + noteText.shadeWidth
+      strings: root.strings
+      Keys.onPressed: function(event) {
+        const step = event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown ? height : Style.space(40)
+        event.accepted = true
+        if (event.key === Qt.Key_Escape) root.toggleHelp()
+        else if (root.handleKey(event)) return
+        else if (event.key === Qt.Key_Up || event.key === Qt.Key_PageUp) scrollBy(-step)
+        else if (event.key === Qt.Key_Down || event.key === Qt.Key_PageDown) scrollBy(step)
+      }
     }
   }
 
