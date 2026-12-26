@@ -9,9 +9,9 @@ import qs.Commons as Commons
 import qs.Ui
 
 // The list of notes and the editor. Each note is a Markdown file in `folder`;
-// its first line is its title. Reads and writes are synchronous, so switching
-// notes or closing the panel can't leave a write behind. As reads hold up the
-// whole shell, a note's size is checked right before it's read.
+// its first line is its title. Writes are synchronous, so switching notes or
+// closing the panel can't leave one behind. Reads would hold up the whole shell,
+// so another program does them, and stops at the size limit.
 Item {
   id: root
 
@@ -25,16 +25,20 @@ Item {
   readonly property int gap: Style.spacing.popupPadding
 
   readonly property string folder: Quickshell.env("HOME") + "/Documents/notes"
+  // An empty file that only its owner can read, for a new note the shell quits
+  // on before it has a file. list-notes.sh makes it, and lists what's in it.
+  readonly property string draft: (Quickshell.env("XDG_STATE_HOME") || Quickshell.env("HOME") + "/.local/state") + "/xcdtasif.notes/draft.md"
 
   readonly property int maxSize: 256 * 1024 // bytes in a note that can be opened
   readonly property int maxNotes: 1000
 
-  property var notes: []        // { name, time, size, title }, newest first
+  property var notes: []        // { name, time, title }, newest first
   property bool more: false     // there are older notes that aren't listed
   property string current: ""   // file name, or "" for a note not saved yet
-  property string wanted: ""    // the note about to open, while its size is checked
+  property string wanted: ""    // the note being read
   property bool composing: false // a blank note was asked for, so keep it
   property bool dirty: false
+  property int edits: 0         // counts the changes made by typing
   property bool loading: false
   property string error: ""     // key into strings
   readonly property var currentNote: notes.find(function(note) { return note.name === root.current }) || null
@@ -75,11 +79,10 @@ Item {
   }
   Component.onCompleted: if (active) refresh()
   Component.onDestruction: {
-    // Too late to wait for the creator, so make a new note private afterwards.
-    const fresh = dirty && !current && noteText.text.trim() !== ""
-    if (fresh) attach(creator.running ? creator.name : newName())
-    save()
-    if (fresh) Quickshell.execDetached(["chmod", "600", "--", folder + "/" + current])
+    // Too late to wait for a new note's file, so don't leave it behind either.
+    creator.signal(9)
+    if (dirty && !current && noteText.text.trim()) file.path = draft
+    if (file.path) save(null, true)
   }
 
   function refresh() {
@@ -101,38 +104,50 @@ Item {
   function attach(name) {
     current = name
     composing = false
+    // Also when it's the same: the writer skips text it wrote before, even if
+    // the file has changed since.
+    file.path = ""
     file.path = name ? folder + "/" + name : ""
   }
 
-  function show(name, size) {
-    const large = size > maxSize
+  // With a problem, the note isn't left open: typing would overwrite it.
+  function show(name, text, problem) {
     wanted = ""
-    attach(large ? "" : name)
-    var text = current ? file.text() : ""
-    // Never leave an unreadable file open: typing would overwrite it.
-    if (large || (name && !file.readable)) {
-      current = ""
-      file.path = ""
-      text = ""
+    attach(problem ? "" : name)
+    if (problem) {
       composing = true
-      error = large ? "error.large" : "error.read"
+      error = problem
     }
-    showText(text)
+    showText(problem ? "" : text)
     noteText.cursorPosition = noteText.length
     noteText.forceActiveFocus()
   }
 
+  function load(name, asked) {
+    wanted = name
+    reader.asked = asked
+    reader.again = reader.running
+    if (reader.running) return
+    reader.name = name
+    reader.edits = edits
+    reader.running = true
+  }
+
   function openNote(name) {
-    wanted = name === current ? "" : name
-    if (!wanted || sizer.running) return
-    sizer.name = wanted
-    sizer.running = true
+    if (name === current) wanted = ""
+    else load(name, true)
+  }
+
+  function openNewest() {
+    if (dirty || composing || currentNote || wanted) return
+    if (notes.length) load(notes[0].name, false)
+    else show("", "")
   }
 
   function newNote() {
     if (!save(newNote)) return
     error = ""
-    show("")
+    show("", "")
     composing = true
   }
 
@@ -215,17 +230,29 @@ Item {
   // Take in a change made to the open note by another program or by the
   // panel on another monitor, unless there is typing here still to save.
   function sync() {
-    if (!current || dirty) return
-    if (currentNote && currentNote.size > maxSize) {
-      show(current, currentNote.size)
+    if (current && !dirty && (!wanted || wanted === current)) load(current, false)
+  }
+
+  function loaded(name, text, problem) {
+    if (name !== current) {
+      if (!save(function() { openNote(name) })) {
+        wanted = ""
+        return
+      }
+      error = ""
+      show(name, text, problem)
       return
     }
-    file.reload()
-    var text = file.text()
-    if (!file.readable) {
-      show("")
+    wanted = ""
+    if (problem && !currentNote) {
+      // Deleted by another program.
+      show("", "")
+      openNewest()
+    } else if (problem) {
+      show(name, "", problem)
     } else if (text !== noteText.text) {
       const position = noteText.cursorPosition
+      attach(name)
       showText(text)
       noteText.cursorPosition = Math.min(position, noteText.length)
     }
@@ -239,10 +266,10 @@ Item {
 
   // False when the text isn't written; it then stays in the editor. A new note
   // is written once its file is there, and `then` is called after that.
-  function save(then) {
+  function save(then, quitting) {
     saveTimer.stop()
     if (!dirty) return true
-    if (!current) {
+    if (!current && !quitting) {
       if (!noteText.text.trim() && !creator.running) {
         dirty = false
         return true
@@ -251,12 +278,7 @@ Item {
       create()
       return false
     }
-    // FileView ignores text it already tried to write, even if that failed,
-    // so make it read the disk again before a retry.
-    if (file.failed) {
-      file.reload()
-      file.text()
-    }
+    if (file.failed && !quitting) attach(current)
     file.failed = false
     file.setText(noteText.text)
     if (file.failed) {
@@ -265,7 +287,7 @@ Item {
     }
     dirty = false
     error = ""
-    refresh()
+    if (!quitting) refresh()
     return true
   }
 
@@ -276,7 +298,7 @@ Item {
       return
     }
     trasher.command = ["gio", "trash", "--", folder + "/" + current]
-    show("")
+    show("", "")
     trasher.running = true
   }
 
@@ -291,12 +313,7 @@ Item {
   FileView {
     id: file
     property bool failed: false
-    // FileView's own `loaded` stays true after a permission error.
-    property bool readable: false
-    onLoaded: readable = true
-    onLoadFailed: readable = false
-    preload: false
-    blockAllReads: true
+    preload: false // only for writing and watching
     blockWrites: true
     watchChanges: true
     printErrors: false
@@ -326,32 +343,41 @@ Item {
         return
       }
       root.attach(name)
+      // A list being read now may lack this file.
+      root.refresh()
       if (root.save() && next) next()
     }
   }
 
   Process {
-    id: sizer
+    id: reader
     property string name
-    command: ["stat", "-c", "%s", "--", root.folder + "/" + name]
-    stdout: StdioCollector { id: bytes }
-    onExited: {
+    property bool asked: false // by the user, so typing meanwhile doesn't end it
+    property bool again: false
+    property int edits: 0
+    // One byte over the limit tells a note that's too large.
+    command: ["head", "-c", String(root.maxSize + 1), "--", root.folder + "/" + name]
+    stdout: StdioCollector { id: content }
+    onExited: function(code) {
       if (!root.wanted) return
-      // Another note was asked for meanwhile.
-      if (name !== root.wanted) {
-        Qt.callLater(root.openNote, root.wanted)
+      if (!asked && edits !== root.edits) {
+        root.wanted = ""
         return
       }
-      if (!root.save(function() { root.openNote(name) })) return
-      root.error = ""
-      root.show(name, Number(bytes.text))
+      // Another note was asked for meanwhile, or this one changed.
+      if (again || name !== root.wanted) {
+        Qt.callLater(root.load, root.wanted, asked)
+        return
+      }
+      const problem = code !== 0 ? "error.read" : content.data.byteLength > root.maxSize ? "error.large" : ""
+      root.loaded(name, problem ? "" : content.text, problem)
     }
   }
 
   Process {
     id: lister
     property bool again: false
-    command: ["bash", Qt.resolvedUrl("list-notes.sh").toString().replace("file://", ""), root.folder, root.maxNotes + 1]
+    command: ["bash", Qt.resolvedUrl("list-notes.sh").toString().replace("file://", ""), root.folder, root.maxNotes + 1, root.draft]
     stdout: StdioCollector { id: listing }
     onExited: function(code) {
       // The folder changed while it was being read; read it again.
@@ -368,13 +394,13 @@ Item {
       root.more = lines.length > root.maxNotes
       root.notes = lines.slice(0, root.maxNotes).map(function(line) {
         var fields = line.split("\t")
-        return { time: Number(fields[0]) * 1000, size: Number(fields[1]), name: fields[2], title: fields[3].replace(/^\s*#+\s+/, "").trim() }
+        return { time: Number(fields[0]) * 1000, name: fields[1], title: fields[2].replace(/^\s*#+\s+/, "").trim() }
       })
+      // Deleted by another program while typing: save it as a new note, as
+      // writing it back would give it the default permissions.
+      if (root.dirty && root.current && !root.currentNote && !root.more) root.attach("")
       root.sync()
-      if (!root.dirty && !root.composing && !root.currentNote && !root.wanted) {
-        const newest = root.notes[0]
-        root.show(newest ? newest.name : "", newest ? newest.size : 0)
-      }
+      root.openNewest()
     }
   }
 
@@ -545,6 +571,7 @@ Item {
       onTextChanged: {
         if (root.loading) return
         root.dirty = true
+        root.edits++
         if (!saveTimer.running) saveTimer.start()
         // Make a new note's file right away, so it's there by the first save.
         // After an error, that save tries again.

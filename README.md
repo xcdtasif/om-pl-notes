@@ -18,6 +18,10 @@ New notes can only be read by your own account, and so can the folder if the
 plugin creates it. The permissions of notes and folders that are already there
 stay as they are.
 
+If the shell quits just as you start a new note, the text is kept in
+`~/.local/state/xcdtasif.notes/`, which only your account can read, and moved to
+the notes folder the next time you open the panel.
+
 To keep the shell responsive, the panel lists the newest 1,000 notes and doesn't
 open ones over 256 KB.
 
@@ -102,6 +106,13 @@ omarchy plugin remove xcdtasif.notes --yes
 
 This takes the widget off the bar and deletes the plugin folder. Your notes stay
 in `~/Documents/notes`.
+
+The folder for text kept when the shell quit can go too. Open the panel once
+before uninstalling, so any text in it is moved to your notes:
+
+```bash
+rm -r ~/.local/state/xcdtasif.notes
+```
 
 If you added the keybinding, remove it too:
 
