@@ -3,6 +3,7 @@
   "new": "New note",
   "placeholder": "Write a note…",
   "empty": "Empty note",
+  "more": "Newest %1 notes listed",
   "copied": "Copied",
   "trash": "Move to trash",
   "search": "Search titles",
@@ -37,6 +38,7 @@
   "keys.follow": "Open the link",
   "keys.click": "Open a link, or copy code",
   "error.read": "Couldn't open that note",
+  "error.large": "That note is too large to open here",
   "error.save": "Couldn't save this note",
   "error.trash": "Couldn't move the note to the trash",
   "error.list": "Couldn't list the notes folder"

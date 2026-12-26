@@ -14,6 +14,13 @@ named after the moment it was first saved: `yyyy-MM-dd HHmmss-zzz.md`, for
 example `2026-12-23 100157-894.md`. Any `.md` file put in the folder is listed
 too.
 
+New notes can only be read by your own account, and so can the folder if the
+plugin creates it. The permissions of notes and folders that are already there
+stay as they are.
+
+To keep the shell responsive, the panel lists the newest 1,000 notes and doesn't
+open ones over 256 KB.
+
 ## Writing
 
 Markdown is previewed as you write: the line you're on, and any lines you

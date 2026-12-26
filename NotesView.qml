@@ -10,7 +10,8 @@ import qs.Ui
 
 // The list of notes and the editor. Each note is a Markdown file in `folder`;
 // its first line is its title. Reads and writes are synchronous, so switching
-// notes or closing the panel can't leave a write behind.
+// notes or closing the panel can't leave a write behind. As reads hold up the
+// whole shell, a note's size is checked right before it's read.
 Item {
   id: root
 
@@ -25,8 +26,13 @@ Item {
 
   readonly property string folder: Quickshell.env("HOME") + "/Documents/notes"
 
-  property var notes: []        // { name, time, title }, newest first
+  readonly property int maxSize: 256 * 1024 // bytes in a note that can be opened
+  readonly property int maxNotes: 1000
+
+  property var notes: []        // { name, time, size, title }, newest first
+  property bool more: false     // there are older notes that aren't listed
   property string current: ""   // file name, or "" for a note not saved yet
+  property string wanted: ""    // the note about to open, while its size is checked
   property bool composing: false // a blank note was asked for, so keep it
   property bool dirty: false
   property bool loading: false
@@ -59,7 +65,7 @@ Item {
 
   onActiveChanged: {
     if (active) {
-      begin()
+      refresh()
       return
     }
     searching = false
@@ -67,12 +73,13 @@ Item {
     helping = false
     save()
   }
-  Component.onCompleted: if (active) begin()
-  Component.onDestruction: save()
-
-  function begin() {
-    sync()
-    refresh()
+  Component.onCompleted: if (active) refresh()
+  Component.onDestruction: {
+    // Too late to wait for the creator, so make a new note private afterwards.
+    const fresh = dirty && !current && noteText.text.trim() !== ""
+    if (fresh) attach(creator.running ? creator.name : newName())
+    save()
+    if (fresh) Quickshell.execDetached(["chmod", "600", "--", folder + "/" + current])
   }
 
   function refresh() {
@@ -87,18 +94,28 @@ Item {
     loading = false
   }
 
-  function show(name) {
+  function newName() {
+    return Qt.formatDateTime(new Date(), "yyyy-MM-dd HHmmss-zzz") + ".md"
+  }
+
+  function attach(name) {
     current = name
     composing = false
     file.path = name ? folder + "/" + name : ""
-    var text = name ? file.text() : ""
+  }
+
+  function show(name, size) {
+    const large = size > maxSize
+    wanted = ""
+    attach(large ? "" : name)
+    var text = current ? file.text() : ""
     // Never leave an unreadable file open: typing would overwrite it.
-    if (name && !file.readable) {
+    if (large || (name && !file.readable)) {
       current = ""
       file.path = ""
       text = ""
       composing = true
-      error = "error.read"
+      error = large ? "error.large" : "error.read"
     }
     showText(text)
     noteText.cursorPosition = noteText.length
@@ -106,20 +123,22 @@ Item {
   }
 
   function openNote(name) {
-    if (name === current || !save()) return
-    error = ""
-    show(name)
+    wanted = name === current ? "" : name
+    if (!wanted || sizer.running) return
+    sizer.name = wanted
+    sizer.running = true
   }
 
   function newNote() {
-    if (!save()) return
+    if (!save(newNote)) return
     error = ""
     show("")
     composing = true
   }
 
   function step(direction) {
-    var index = notes.indexOf(currentNote) + direction
+    const from = wanted || current
+    var index = notes.findIndex(function(note) { return note.name === from }) + direction
     if (index >= 0 && index < notes.length) openNote(notes[index].name)
   }
 
@@ -195,9 +214,12 @@ Item {
 
   // Take in a change made to the open note by another program or by the
   // panel on another monitor, unless there is typing here still to save.
-  // Returns whether there was one.
   function sync() {
-    if (!current || dirty) return false
+    if (!current || dirty) return
+    if (currentNote && currentNote.size > maxSize) {
+      show(current, currentNote.size)
+      return
+    }
     file.reload()
     var text = file.text()
     if (!file.readable) {
@@ -206,24 +228,28 @@ Item {
       const position = noteText.cursorPosition
       showText(text)
       noteText.cursorPosition = Math.min(position, noteText.length)
-    } else {
-      return false
     }
-    return true
   }
 
-  // False when the text could not be written; it then stays in the editor.
-  function save() {
+  function create() {
+    if (creator.running) return
+    creator.name = newName()
+    creator.running = true
+  }
+
+  // False when the text isn't written; it then stays in the editor. A new note
+  // is written once its file is there, and `then` is called after that.
+  function save(then) {
     saveTimer.stop()
     if (!dirty) return true
     if (!current) {
-      if (!noteText.text.trim()) {
+      if (!noteText.text.trim() && !creator.running) {
         dirty = false
         return true
       }
-      current = Qt.formatDateTime(new Date(), "yyyy-MM-dd HHmmss-zzz") + ".md"
-      file.path = folder + "/" + current
-      composing = false
+      creator.then = then || creator.then
+      create()
+      return false
     }
     // FileView ignores text it already tried to write, even if that failed,
     // so make it read the disk again before a retry.
@@ -244,7 +270,7 @@ Item {
   }
 
   function trash() {
-    if (trasher.running || !save()) return
+    if (trasher.running || !save(trash)) return
     if (!current) {
       showText("")
       return
@@ -275,8 +301,7 @@ Item {
     watchChanges: true
     printErrors: false
     onSaveFailed: failed = true
-    // Also called for the panel's own writes, which save() lists already.
-    onFileChanged: if (root.sync()) root.refresh()
+    onFileChanged: root.refresh()
   }
 
   // Counts from the first unsaved change, so nonstop typing is saved too.
@@ -286,10 +311,47 @@ Item {
     onTriggered: root.save()
   }
 
+  // Makes the file of a new note, which only its owner can read. Writing to it
+  // keeps that.
+  Process {
+    id: creator
+    property string name
+    property var then: null
+    command: ["bash", "-c", 'mkdir -p -m 700 -- "$1" && umask 077 && set -C && : > "$1/$2"', "bash", root.folder, name]
+    onExited: function(code) {
+      const next = then
+      then = null
+      if (code !== 0) {
+        root.error = "error.save"
+        return
+      }
+      root.attach(name)
+      if (root.save() && next) next()
+    }
+  }
+
+  Process {
+    id: sizer
+    property string name
+    command: ["stat", "-c", "%s", "--", root.folder + "/" + name]
+    stdout: StdioCollector { id: bytes }
+    onExited: {
+      if (!root.wanted) return
+      // Another note was asked for meanwhile.
+      if (name !== root.wanted) {
+        Qt.callLater(root.openNote, root.wanted)
+        return
+      }
+      if (!root.save(function() { root.openNote(name) })) return
+      root.error = ""
+      root.show(name, Number(bytes.text))
+    }
+  }
+
   Process {
     id: lister
     property bool again: false
-    command: ["bash", Qt.resolvedUrl("list-notes.sh").toString().replace("file://", ""), root.folder]
+    command: ["bash", Qt.resolvedUrl("list-notes.sh").toString().replace("file://", ""), root.folder, root.maxNotes + 1]
     stdout: StdioCollector { id: listing }
     onExited: function(code) {
       // The folder changed while it was being read; read it again.
@@ -302,12 +364,16 @@ Item {
         root.error = "error.list"
         return
       }
-      root.notes = listing.text.split("\n").filter(Boolean).map(function(line) {
+      const lines = listing.text.split("\n").filter(Boolean)
+      root.more = lines.length > root.maxNotes
+      root.notes = lines.slice(0, root.maxNotes).map(function(line) {
         var fields = line.split("\t")
-        return { time: Number(fields[0]) * 1000, name: fields[1], title: fields[2].replace(/^\s*#+\s+/, "").trim() }
+        return { time: Number(fields[0]) * 1000, size: Number(fields[1]), name: fields[2], title: fields[3].replace(/^\s*#+\s+/, "").trim() }
       })
-      if (!root.dirty && !root.composing && !root.currentNote) {
-        root.show(root.notes.length ? root.notes[0].name : "")
+      root.sync()
+      if (!root.dirty && !root.composing && !root.currentNote && !root.wanted) {
+        const newest = root.notes[0]
+        root.show(newest ? newest.name : "", newest ? newest.size : 0)
       }
     }
   }
@@ -391,6 +457,25 @@ Item {
 
       WheelScroll { flickable: list }
 
+      footer: Item {
+        width: list.width
+        height: root.more ? moreText.implicitHeight : 0
+
+        Text {
+          id: moreText
+          visible: root.more
+          width: parent.width
+          padding: Style.spacing.controlPaddingX
+          textFormat: Text.PlainText
+          text: root.strings.t("more").arg(Commons.I18n.formatNumber(root.maxNotes))
+          wrapMode: Text.Wrap
+          color: Commons.Color.popups.text
+          opacity: 0.6
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+        }
+      }
+
       delegate: CursorSurface {
         id: row
         required property var modelData
@@ -461,6 +546,9 @@ Item {
         if (root.loading) return
         root.dirty = true
         if (!saveTimer.running) saveTimer.start()
+        // Make a new note's file right away, so it's there by the first save.
+        // After an error, that save tries again.
+        if (!root.current && root.error !== "error.save" && text.trim()) root.create()
       }
 
       // Going back to the note, by any way, ends a search for another one and
